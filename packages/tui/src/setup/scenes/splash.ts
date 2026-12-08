@@ -1,6 +1,7 @@
 import { centerLine, visibleWidth } from "../../utils";
 import { padToWidth } from "../../render/utils";
-import { gradientEscape, gradientLogo, logoNode, PI_LOGO, type ShineConfig } from "../../prompt/welcome";
+import { gradientEscape, type ShineConfig } from "../../prompt/welcome";
+import { brandMarkLines, brandMarkNode, BRAND_WORDMARK } from "../../prompt/logo";
 import { theme } from "../../theme/theme";
 import { formatKeyHint } from "../../app-keybindings";
 import { col, node, span, text } from "../../native/describe";
@@ -10,16 +11,6 @@ import { Memo } from "../../native/memo";
 export const SETUP_SPLASH_MS = 2600;
 export const SETUP_TICK_MS = 33;
 
-/** Brand mark at 2x: every glyph doubled horizontally, every row doubled vertically. */
-const LARGE_LOGO = PI_LOGO.flatMap(line => {
-	let wide = "";
-	for (const char of line) {
-		wide += char === " " ? "  " : `${char}${char}`;
-	}
-	return [wide, wide];
-});
-const LOGO_WIDTH = Math.max(...LARGE_LOGO.map(line => visibleWidth(line)));
-const LOGO_HEIGHT = LARGE_LOGO.length;
 const RESET = "\x1b[0m";
 
 /** Full scene needs comfortable room; below this we drop to a centered mark. */
@@ -158,11 +149,9 @@ function resetCells(width: number, height: number): string[][] {
 let diagonalEscapes: (string | undefined)[] = [];
 
 /**
- * Animated setup splash, in the spirit of the omp landing page: the brand π
- * mark rendered with the live diagonal gradient + shine sweep, rising out of a
- * rippling, gradient-lit water surface, under a faint twinkling starfield. The
- * mark and water share one continuous gradient so the sweep reads across the
- * whole scene; the water surface drifts each frame.
+ * Animated setup splash: the cherry-pie mark rising out of a rippling,
+ * gradient-lit water surface, under a faint twinkling starfield. The water
+ * surface drifts each frame.
  */
 export function renderSetupSplash(width: number, height: number, elapsedMs: number): string[] {
 	const w = Math.max(1, width);
@@ -171,7 +160,7 @@ export function renderSetupSplash(width: number, height: number, elapsedMs: numb
 	const phase = progress * 1.8;
 	const shine: ShineConfig = { pos: (progress * 2.5) % 1, strength: Math.max(0, 1 - progress * 0.35) };
 
-	if (w < MIN_SCENE_WIDTH || h < MIN_SCENE_HEIGHT) return renderCompactSplash(w, h, phase, shine);
+	if (w < MIN_SCENE_WIDTH || h < MIN_SCENE_HEIGHT) return renderCompactSplash(w, h);
 
 	const frame = Math.floor(elapsedMs / SETUP_TICK_MS);
 	const cx = Math.floor(w / 2);
@@ -197,9 +186,9 @@ export function renderSetupSplash(width: number, height: number, elapsedMs: numb
 		return escape;
 	};
 
-	const hx = Math.floor((w - LOGO_WIDTH) / 2);
+	const art = brandMarkLines();
 	const hy = Math.max(2, Math.floor(h * 0.16));
-	const waterTop = hy + LOGO_HEIGHT;
+	const waterTop = hy + art.length;
 
 	// 1. rippling water surface (shares the screen-wide gradient with the mark)
 	const field = getWaterField(w, h, cx, waterTop);
@@ -226,17 +215,7 @@ export function renderSetupSplash(width: number, height: number, elapsedMs: numb
 			if (star) put(x, y, star);
 		}
 	}
-	// 3. hero — the brand mark with the live gradient + shine sweep
-	LARGE_LOGO.forEach((line, row) => {
-		let col = 0;
-		for (const ch of line) {
-			const x = hx + col;
-			const y = hy + row;
-			if (ch !== " " && y >= 0 && y < h && x >= 0 && x < w) cells[y][x] = gradient(x, y) + ch + RESET;
-			col++;
-		}
-	});
-	// 4. skip hint on a cleared strip at the bottom so it stays legible over the water
+	// 3. skip hint on a cleared strip at the bottom so it stays legible over the water
 	const hint = skipHint();
 	const hintWidth = visibleWidth(hint);
 	const hintStart = Math.floor((w - hintWidth) / 2);
@@ -245,16 +224,21 @@ export function renderSetupSplash(width: number, height: number, elapsedMs: numb
 	let col = hintStart;
 	for (const ch of hint) put(col++, hintRow, ch === " " ? " " : theme.fg("dim", ch));
 
-	return cells.map(row => row.join(""));
+	// 4. hero — the cherry-pie mark, already colored, over the sky
+	const lines = cells.map(row => row.join(""));
+	for (let row = 0; row < art.length; row++) {
+		const y = hy + row;
+		if (y >= 0 && y < lines.length) lines[y] = centerLine(art[row]!, w);
+	}
+	return lines;
 }
 
 const splashMemo = new Memo();
 
 /**
- * Native splash: the 2x brand mark with a terminal-clocked shimmer, the
- * wordmark, and the skip hint pinned to the bottom. The water and starfield
- * are cell paintings with no semantic counterpart. A click on the splash
- * sends the `skip` action.
+ * Native splash: the cherry-pie mark, the wordmark, and the skip hint pinned
+ * to the bottom. The water and starfield are cell paintings with no semantic
+ * counterpart. A click on the splash sends the `skip` action.
  */
 export function describeSetupSplash(): NativeNode {
 	const hint = skipHint();
@@ -262,8 +246,8 @@ export function describeSetupSplash(): NativeNode {
 		col(
 			[
 				node("spacer", { grow: 1 }),
-				logoNode(LARGE_LOGO, true),
-				text([span("O h   M y   P i", "strong")], { wrap: "none" }),
+				brandMarkNode("omp.setup.splash.mark", "logo"),
+				text([span(BRAND_WORDMARK, "strong")], { wrap: "none" }),
 				node("spacer", { grow: 1 }),
 				text([span(hint, "dim")], { wrap: "none" }),
 			],
@@ -273,9 +257,8 @@ export function describeSetupSplash(): NativeNode {
 }
 
 /** Centered fallback for windows too small to hold the full scene. */
-function renderCompactSplash(width: number, height: number, phase: number, shine: ShineConfig): string[] {
-	const art = height >= 14 ? LARGE_LOGO : PI_LOGO;
-	const content = [...gradientLogo(art, phase, shine), "", theme.bold("O h   M y   P i")];
+function renderCompactSplash(width: number, height: number): string[] {
+	const content = [...brandMarkLines(), "", theme.bold(BRAND_WORDMARK)];
 	const start = Math.max(0, Math.floor((height - content.length) / 2));
 	const lines: string[] = [];
 	for (let y = 0; y < height; y++) {

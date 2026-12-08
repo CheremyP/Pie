@@ -1,9 +1,9 @@
-import { APP_NAME } from "@oh-my-pi/pi-utils/dirs";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { formatDoubleTap, formatKeyHint, formatKeyHints, type KeyName } from "../app-keybindings";
 import { editorKey } from "../chrome/keybinding-hints";
 import { getKeybindings, type Keybinding } from "../keybindings";
 import { card, col, keyed, node, row, span, text } from "../native/describe";
+import { BRAND_MARK_WIDTH, BRAND_WORDMARK, brandMarkLines, brandMarkNode } from "./logo";
 import type { DescribeContext, NativeChild, NativeNode } from "../native/node";
 import { compactText, plainText } from "../native/spans";
 import { isNativeRendering } from "../native/state";
@@ -189,10 +189,10 @@ export function renderWelcomeTip(tip: string, width: number, phase = 0): string[
 }
 
 /**
- * The session's welcome banner. In a terminal: the gradient logo beside the
- * `omp` wordmark with the version under it (the logo alone when the lockup does
+ * The session's welcome banner. In a terminal: the cherry-pie mark beside the
+ * Pie wordmark with the version under it (the mark alone when the lockup does
  * not fit) and the tip of the session (dropped below {@link TIP_MIN_COLUMNS}
- * columns). Natively: a card with the same logo, wordmark, version and tip
+ * columns). Natively: a card with the same mark, wordmark, version and tip
  * ({@link WelcomeComponent.describe}).
  */
 export class WelcomeComponent implements Component {
@@ -231,10 +231,9 @@ export class WelcomeComponent implements Component {
 
 	/**
 	 * A `card` (`omp.welcome`) mirroring the terminal banner: the lockup
-	 * (`omp.welcome.lockup`: the terminal's builtin `omp` mark, which it animates,
-	 * beside the wordmark with the version under it) and the tip of the session.
-	 * Roles carry the look (gradient logo, type scale); a "[NEW]" tip
-	 * carries a terminal-clocked shimmering tag.
+	 * (`omp.welcome.lockup`: the cherry-pie mark beside the wordmark with the
+	 * version under it) and the tip of the session. A "[NEW]" tip carries a
+	 * terminal-clocked shimmering tag.
 	 */
 	describe(_cx: DescribeContext): NativeNode {
 		const tip = this.tip;
@@ -245,21 +244,11 @@ export class WelcomeComponent implements Component {
 		const lockupRow = keyed(
 			row(
 				[
-					node(
-						"image",
-						{
-							builtin: "omp",
-							alt: APP_NAME,
-							w: 128,
-							role: "omp.welcome.logo",
-						},
-						undefined,
-						"logo",
-					),
+					brandMarkNode("omp.welcome.logo", "logo", 128),
 					keyed(
 						col(
 							[
-								art([span(APP_NAME, "strong")], "omp.welcome.wordmark"),
+								art([span(BRAND_WORDMARK, "strong")], "omp.welcome.wordmark"),
 								art([span(`v${this.version}`, "dim mono")], "omp.welcome.version"),
 							],
 							{ role: "omp.welcome.mark" },
@@ -294,14 +283,13 @@ export class WelcomeComponent implements Component {
 	}
 
 	/**
-	 * Play a one-shot intro that sweeps the gradient through every phase
-	 * before settling on the resting frame. Safe to call multiple times —
-	 * subsequent calls reset and replay.
+	 * Hold the banner mutable for the intro interval, then let it retire.
+	 * The mark itself is static. Safe to call multiple times — subsequent
+	 * calls reset and replay the interval.
 	 */
 	playIntro(requestRender: () => void): void {
 		this.#stopAnimation();
-		// The intro is a repaint-only gradient sweep; a TSP terminal shows the
-		// settled card right away.
+		// The mark does not animate; a TSP terminal shows the settled card right away.
 		if (isNativeRendering()) {
 			requestRender();
 			return;
@@ -374,10 +362,10 @@ export class WelcomeComponent implements Component {
 		// Content keeps a column clear on each side; everything centers in the full width.
 		const room = termWidth - 2;
 		if (room < 4) return [];
-		const logo = this.#currentLogoFrame();
+		const logo = brandMarkLines();
 		const version = theme.fg("dim", `v${this.version}`);
-		const lockupWidth = LOGO_WIDTH + LOCKUP_GAP + Math.max(WORDMARK_WIDTH, visibleWidth(version));
-		const art = room >= lockupWidth ? lockup(logo, version) : room >= LOGO_WIDTH ? logo : [];
+		const lockupWidth = BRAND_MARK_WIDTH + LOCKUP_GAP + Math.max(BRAND_WORDMARK.length, visibleWidth(version));
+		const art = room >= lockupWidth ? lockup(logo, version) : room >= BRAND_MARK_WIDTH ? logo : [];
 		const lines = centerBlock(art, termWidth);
 		const tip = termWidth >= TIP_MIN_COLUMNS ? this.#renderTip(room) : [];
 		if (tip.length > 0) lines.push("", ...tip.flatMap(line => centerBlock([line], termWidth)));
@@ -398,30 +386,7 @@ export class WelcomeComponent implements Component {
 		const phase = NEW_TIP_MARKER.test(tip) ? performance.now() / NEW_GLOW_PERIOD_MS : 0;
 		return renderWelcomeTip(tip, Math.min(room, TIP_MEASURE), phase);
 	}
-
-	/** Pick the logo frame for the current intro phase, or the resting frame. */
-	#currentLogoFrame(): readonly string[] {
-		if (this.#animStart == null) return REST_FRAME;
-		const elapsed = performance.now() - this.#animStart;
-		if (elapsed >= INTRO_MS) return REST_FRAME;
-		return introLogoFrame(elapsed / INTRO_MS);
-	}
 }
-
-/** Block-grid brand mark shared by the welcome and setup surfaces. */
-export const PI_LOGO = ["████████████", "   ██  ██   ", "   ██  ██   ", "   ▒▒  ██   ", "       ██   "];
-
-/** Columns of {@link PI_LOGO}. */
-const LOGO_WIDTH = Math.max(...PI_LOGO.map(row => row.length));
-
-/**
- * The `omp` wordmark in half-blocks, set beside {@link PI_LOGO} from its second
- * row: the `p` descends into the fourth, the version takes the fifth.
- */
-const WORDMARK = ["▄▀▀▄ █▀▄▀▄ █▀▀▄", "▀▄▄▀ █ █ █ █▄▄▀", "           █"];
-
-/** Columns of {@link WORDMARK}. */
-const WORDMARK_WIDTH = Math.max(...WORDMARK.map(row => row.length));
 
 /** Columns between the logo and the wordmark. */
 const LOCKUP_GAP = 4;
@@ -434,7 +399,10 @@ const TIP_MIN_COLUMNS = 50;
 
 /** Logo frame `logo` with the wordmark beside it and `version` (styled) under the wordmark. */
 function lockup(logo: readonly string[], version: string): string[] {
-	const beside = ["", ...WORDMARK.map(row => theme.bold(theme.fg("text", row))), version];
+	const versionRow = Math.max(1, Math.floor(logo.length / 2));
+	const beside = logo.map(() => "");
+	beside[versionRow - 1] = theme.bold(theme.fg("text", BRAND_WORDMARK));
+	beside[versionRow] = version;
 	return logo.map((row, index) => `${row}${padding(LOCKUP_GAP)}${beside[index] ?? ""}`);
 }
 
@@ -447,6 +415,12 @@ function centerBlock(lines: readonly string[], width: number): string[] {
 	const indent = padding(Math.max(0, Math.floor((width - widest) / 2)));
 	return lines.map(line => indent + line);
 }
+
+/**
+ * The previous block-grid mark. Welcome and setup paint {@link brandMarkLines}
+ * instead; this stays exported for callers that draw it themselves.
+ */
+export const PI_LOGO = ["████████████", "   ██  ██   ", "   ██  ██   ", "   ▒▒  ██   ", "       ██   "];
 
 /** The block-grid brand mark as accent lines; `shimmer` declares the terminal-clocked shine sweep. */
 export function logoNode(lines: readonly string[], shimmer: boolean): NativeNode {
@@ -558,31 +532,3 @@ export function gradientLogo(lines: readonly string[], phase = 0, shine?: ShineC
 const INTRO_MS = 3000;
 /** Render cadence during the intro (~30fps). */
 const INTRO_TICK_MS = 33;
-/** Number of full gradient rotations the sweep performs before settling. */
-const INTRO_SWEEPS = 2.5;
-/** Number of times the shine highlight crosses the diagonal across the intro. */
-const INTRO_SHINE_TRAVERSALS = 3;
-
-/**
- * Logo frame for a normalized intro progress in [0, 1).
- *
- * Ease-out cubic so the spin decelerates into the resting state. The gradient
- * sweeps backward through INTRO_SWEEPS full rotations (`eased == 1` → phase =
- * 0 = resting frame) while the shine traverses the diagonal at a steady pace,
- * decoupled from the gradient phase so the two layers parallax; its strength
- * fades with the same ease-out curve so the highlight is gone by the resting
- * frame.
- */
-function introLogoFrame(progress: number): string[] {
-	const eased = 1 - (1 - progress) ** 3;
-	const phase = ((((1 - eased) * INTRO_SWEEPS) % 1) + 1) % 1;
-	const shinePos = (((progress * INTRO_SHINE_TRAVERSALS) % 1) + 1) % 1;
-	const shineStrength = (1 - eased) ** 1.5;
-	return gradientLogo(PI_LOGO, phase, {
-		strength: shineStrength,
-		pos: shinePos,
-	});
-}
-
-/** Resting gradient frame, cached for re-renders outside of the intro. */
-const REST_FRAME = gradientLogo(PI_LOGO, 0);
