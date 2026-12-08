@@ -10,7 +10,7 @@ Runs the checkout you point at, rather than whatever `omp` is on `PATH`.
 
 | Field | Value |
 | --- | --- |
-| Name | `Pie` |
+| Name | `Darkpie` |
 | Executable | `bun` |
 | Arguments | `<checkout>/packages/coding-agent/src/cli.ts`, then `acp` |
 
@@ -27,7 +27,7 @@ The native addon next to that checkout has to match the JavaScript. An older add
 
 | Field | Value |
 | --- | --- |
-| Name | `Pie` |
+| Name | `Darkpie` |
 | Executable | `omp` |
 | Arguments | `acp` |
 
