@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Welcome and setup show the cherry-pie mark beside the Pie wordmark, on the terminal and on native terminals.
+
 ## [18.13.2] - 2026-10-27
 
 ### Added

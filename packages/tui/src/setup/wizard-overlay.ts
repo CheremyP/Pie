@@ -5,8 +5,7 @@ import { matchesKey } from "../keys";
 import { centerLine, padding } from "../utils";
 import { padToWidth } from "../render/utils";
 import { routeSgrMouseInput, type SgrMouseEvent } from "../mouse";
-import { APP_NAME } from "@oh-my-pi/pi-utils";
-import { gradientLogo, logoNode, PI_LOGO } from "../prompt/welcome";
+import { brandMarkLines, brandMarkNode, BRAND_WORDMARK } from "../prompt/logo";
 import { theme } from "../theme/theme";
 import { col, node, span, text } from "../native/describe";
 import type { NativeNode, NativeUiEvent } from "../native/node";
@@ -256,8 +255,8 @@ export class SetupWizardComponent implements Component, OverlayFocusOwner {
 				[
 					col(
 						[
-							logoNode(PI_LOGO, false),
-							text([span(APP_NAME, "accent strong")], { wrap: "none" }),
+							brandMarkNode("omp.setup.mark", "logo", 96),
+							text([span(BRAND_WORDMARK, "accent strong")], { wrap: "none" }),
 							text([span(`Setup step ${this.#sceneIndex + 1} of ${this.scenes.length}`, "muted")], {
 								wrap: "none",
 							}),
@@ -279,11 +278,11 @@ export class SetupWizardComponent implements Component, OverlayFocusOwner {
 		const title = this.#activeScene?.title ?? scene?.title ?? "Setup";
 		const subtitle = this.#activeScene?.subtitle;
 		const contentWidth = Math.max(MIN_CONTENT_WIDTH, width - SCENE_MARGIN_X * 2);
-		const logo = gradientLogo(PI_LOGO, 0);
+		const logo = brandMarkLines();
 		const header = [
 			"",
 			...logo.map(line => centerLine(line, width)),
-			centerLine(theme.bold(theme.fg("accent", APP_NAME)), width),
+			centerLine(theme.bold(theme.fg("accent", BRAND_WORDMARK)), width),
 			centerLine(theme.fg("muted", `Setup step ${this.#sceneIndex + 1} of ${this.scenes.length}`), width),
 			"",
 			indentLine(theme.bold(title), width, SCENE_MARGIN_X),
