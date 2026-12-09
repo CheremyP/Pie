@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { localDay } from "../src/dirs";
+import { APP_NAME, localDay } from "../src/dirs";
 
 const loggerModuleUrl = pathToFileURL(path.join(import.meta.dir, "../src/logger.ts")).href;
 const roots: string[] = [];
@@ -56,7 +56,7 @@ describe("multiprocess file logging", () => {
 		const seedPid = await runInvocation(logsDir);
 		const seedDate = (await fs.readdir(logsDir))
 			.find(name => name.endsWith(`.${seedPid}.log`))
-			?.match(/^omp\.(\d{4}-\d{2}-\d{2})\./)?.[1];
+			?.match(new RegExp(`^${APP_NAME}\\.(\\d{4}-\\d{2}-\\d{2})\\.`))?.[1];
 		if (!seedDate) throw new Error("probe did not create a dated log");
 		const baseDate = new Date(`${seedDate}T12:00:00`);
 		const retainedNames: string[] = [];

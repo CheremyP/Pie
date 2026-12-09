@@ -75,9 +75,9 @@ describe("native directory override", () => {
 	it.each([
 		["~", () => home],
 		[" ~/unused/../shared ", () => path.join(home, "shared")],
-		["", () => path.join(home, ".omp", "natives")],
-		[" \t ", () => path.join(home, ".omp", "natives")],
-		["relative/natives", () => path.join(home, ".omp", "natives")],
+		["", () => path.join(home, ".pie", "natives")],
+		[" \t ", () => path.join(home, ".pie", "natives")],
+		["relative/natives", () => path.join(home, ".pie", "natives")],
 	])("resolves the override %j", (override, expected) => {
 		process.env.PI_NATIVES_DIR = override;
 		expect(getNativesDir()).toBe(expected());

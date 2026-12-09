@@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import { APP_NAME } from "@oh-my-pi/pi-utils";
 import {
 	type AuthBrokerClient,
 	type DiscoverAuthStorageOptions,
@@ -247,7 +248,7 @@ describe("RemoteAuthCredentialStore SSE integration", () => {
 		expect(reported.installId.length).toBeGreaterThan(0);
 		expect(reported.hostname).toBe(os.hostname());
 		// The default identity carries the app label so broker-direct installs stay attributable.
-		expect(reported.providers.every(p => p.app === "omp")).toBe(true);
+		expect(reported.providers.every(p => p.app === APP_NAME)).toBe(true);
 		const anthropic = reported.providers.find(p => p.provider === "anthropic")!;
 		const { requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = anthropic;
 		expect([requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens]).toEqual([2, 300, 150, 30, 15]);

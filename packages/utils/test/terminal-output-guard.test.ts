@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { APP_NAME } from "../src/dirs";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -147,9 +148,9 @@ describe("terminal output guard", () => {
 			},
 		);
 		expect(report).toMatchObject({
-			startupFile: `omp.2026-09-23.${pid}.log`,
-			logPathBasename: `omp.2026-09-23.${pid}.log`,
-			currentFile: `omp.2026-09-24.${pid}.log`,
+			startupFile: `${APP_NAME}.2026-09-23.${pid}.log`,
+			logPathBasename: `${APP_NAME}.2026-09-23.${pid}.log`,
+			currentFile: `${APP_NAME}.2026-09-24.${pid}.log`,
 		});
 
 		if (report.forced) {
