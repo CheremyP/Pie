@@ -89,6 +89,11 @@ function imageOnlyPdf(): Buffer {
 	return Buffer.concat(parts);
 }
 
+/** The renderer's own deadline, as opposed to a blank frame or a launch error. */
+function isPdfRenderTimeout(error: unknown): boolean {
+	return error instanceof Error && error.message.startsWith("Timed out rendering PDF page ");
+}
+
 /** Near-white (page) and near-black (square) pixel counts of a screenshot. */
 async function countPagePixels(file: string): Promise<{ light: number; dark: number }> {
 	const png = await new Bun.Image(await fs.readFile(file)).png().bytes();
@@ -136,34 +141,43 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("PDF page screenshots in Chromium", () => {
 			browser = await acquireBrowser({ kind: "headless", headless: true }, { cwd: testDir });
 			holdBrowser(browser);
 
-			// Two independent tabs overlap viewer startup without launching all eight at once on busy CI hosts.
-			for (let firstPage = 1; firstPage <= PAGE_COUNT; firstPage += 2) {
-				const results = await Promise.allSettled(
-					Array.from({ length: Math.min(2, PAGE_COUNT - firstPage + 1) }, async (_, index) => {
-						const page = firstPage + index;
-						const screenshot = await renderPdfPageScreenshot(session, pdfPath, page);
-						const { light, dark } = await countPagePixels(screenshot.dest).finally(() =>
-							fs.rm(screenshot.dest, { force: true }),
-						);
-						// An unpainted frame is only the viewer's grey background. A
-						// painted one shows the white page, and the share of it the black
-						// square covers identifies which page was rendered. The letter page
-						// covers about 76% of the square tab (43% of a 1024x576 one).
-						const area = screenshot.width * screenshot.height;
-						const painted = light + dark > area / 10;
-						const squareShare = painted ? dark / (light + dark) : 0;
-						return {
-							page,
-							painted,
-							rightPage: Math.abs(squareShare - squareFraction(page) ** 2) < 0.015,
-							fillsShot: (light + dark) / area > 0.6,
-						};
-					}),
+			const paintPage = async (page: number) => {
+				const screenshot = await renderPdfPageScreenshot(session, pdfPath, page);
+				const { light, dark } = await countPagePixels(screenshot.dest).finally(() =>
+					fs.rm(screenshot.dest, { force: true }),
 				);
-				for (const result of results) {
-					if (result.status === "rejected") throw result.reason;
-					expect(result.value).toEqual({
-						page: result.value.page,
+				// An unpainted frame is only the viewer's grey background. A
+				// painted one shows the white page, and the share of it the black
+				// square covers identifies which page was rendered. The letter page
+				// covers about 76% of the square tab (43% of a 1024x576 one).
+				const area = screenshot.width * screenshot.height;
+				const painted = light + dark > area / 10;
+				const squareShare = painted ? dark / (light + dark) : 0;
+				return {
+					page,
+					painted,
+					rightPage: Math.abs(squareShare - squareFraction(page) ** 2) < 0.015,
+					fillsShot: (light + dark) / area > 0.6,
+				};
+			};
+
+			// Two independent tabs overlap viewer startup without launching all eight at once on busy CI hosts.
+			// A starved runner can miss one page's 30s paint budget; retry that page once the overlap has settled.
+			for (let firstPage = 1; firstPage <= PAGE_COUNT; firstPage += 2) {
+				const pages = Array.from(
+					{ length: Math.min(2, PAGE_COUNT - firstPage + 1) },
+					(_, index) => firstPage + index,
+				);
+				const results = await Promise.allSettled(pages.map(page => paintPage(page)));
+				for (let index = 0; index < pages.length; index++) {
+					const page = pages[index]!;
+					const result = results[index]!;
+					let value;
+					if (result.status === "fulfilled") value = result.value;
+					else if (isPdfRenderTimeout(result.reason)) value = await paintPage(page);
+					else throw result.reason;
+					expect(value).toEqual({
+						page,
 						painted: true,
 						rightPage: true,
 						fillsShot: true,
