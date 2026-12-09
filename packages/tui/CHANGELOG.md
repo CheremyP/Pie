@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Welcome and setup show the cherry-pie mark beside the Pie wordmark, on the terminal and on native terminals.
 - Desktop and terminal notifications identify the app as `pie`.
 
 ## [19.4.9] - 2026-12-08
