@@ -69,8 +69,7 @@ describe("project registry resolution", () => {
 		mockHome();
 
 		const configName = anchor !== null && fs.existsSync(path.join(at(anchor), ".omp")) ? ".omp" : ".pie";
-		const expected =
-			anchor === null ? null : path.join(at(anchor), configName, "plugins", "installed_plugins.json");
+		const expected = anchor === null ? null : path.join(at(anchor), configName, "plugins", "installed_plugins.json");
 		expect(await resolveActiveProjectRegistryPath(at(cwd))).toBe(expected);
 		// Canonical: the anchor itself resolves to the same registry as any directory below it.
 		if (anchor !== null) expect(await resolveActiveProjectRegistryPath(at(anchor))).toBe(expected);

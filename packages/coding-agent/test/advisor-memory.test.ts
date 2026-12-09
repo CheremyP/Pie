@@ -110,8 +110,17 @@ describe("advisor memory context", () => {
 				);
 				return;
 			}
-			for (let attempt = 0; !session.getMnemopiSessionState() && attempt < 100; attempt++) await Bun.sleep(10);
-			const id = await session.getMnemopiSessionState()?.rememberInScope("Advisor scoped memory marker.");
+			// Memory startup runs in the background. A loaded CI host can take longer than a
+			// short poll, and a missing state makes the following read look up `memory://undefined`.
+			const deadline = Date.now() + 15_000;
+			let state = session.getMnemopiSessionState();
+			while (!state && Date.now() < deadline) {
+				await Bun.sleep(20);
+				state = session.getMnemopiSessionState();
+			}
+			if (!state) throw new Error("mnemopi session state was not installed");
+			const id = await state.rememberInScope("Advisor scoped memory marker.");
+			if (!id) throw new Error("rememberInScope did not return a memory id");
 			const marker = "Advisor scoped memory marker";
 			for (const result of [
 				await call("read", { path: `memory://${id}` }),
