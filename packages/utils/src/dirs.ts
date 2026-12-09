@@ -1,14 +1,18 @@
 /**
- * Centralized path helpers for omp config directories.
+ * Centralized path helpers for pie config directories.
  *
- * Uses PI_CONFIG_DIR (default ".omp") for the config root and
- * PI_CODING_AGENT_DIR to override the agent directory.
+ * Uses PI_CONFIG_DIR (default ".pie") for the config root and
+ * PI_CODING_AGENT_DIR to override the agent directory. An existing ".omp" or
+ * ".pi" directory is used when ".pie" is absent, so older installs keep their
+ * state without a move.
  *
- * On Linux, if XDG_DATA_HOME / XDG_STATE_HOME / XDG_CACHE_HOME environment
- * variables are set, paths are redirected to XDG-compliant locations under
- * $XDG_*_HOME/omp/. This requires running `omp config migrate` first to
- * move data to the new locations. No filesystem existence checks are performed
- * — if the env var is set, omp trusts that the migration has been done.
+ * On Linux and macOS, if XDG_DATA_HOME / XDG_STATE_HOME / XDG_CACHE_HOME are
+ * set, paths are redirected under $XDG_*_HOME/pie/ when that directory exists,
+ * otherwise under an existing $XDG_*_HOME/omp/. This requires running
+ * `pie config migrate` first to move data. No filesystem existence checks are
+ * performed for the XDG env vars themselves — if the env var is set, pie
+ * trusts that the migration has been done and only checks which app directory
+ * is present.
  */
 
 import * as fs from "node:fs";
@@ -19,14 +23,23 @@ import { engines, version } from "../package.json" with { type: "json" };
 import { isEnoent, isEnotdir } from "./fs-error";
 import { isBunTestRuntime } from "./test-runtime";
 
-/** App name (e.g. "omp") */
-export const APP_NAME: string = "omp";
+/** App name (e.g. "pie") */
+export const APP_NAME: string = "pie";
 
-/** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit omp traffic to. */
+/** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit pie traffic to. */
 export const APP_URL: string = "https://omp.sh/";
 
-/** Config directory name (e.g. ".omp") */
-export const CONFIG_DIR_NAME: string = ".omp";
+/** Config directory name written for new installs (e.g. ".pie") */
+export const CONFIG_DIR_NAME: string = ".pie";
+
+/**
+ * Older config directory names, preferred last. A directory that exists is
+ * used when {@link CONFIG_DIR_NAME} does not, so reads keep working.
+ */
+export const LEGACY_CONFIG_DIR_NAMES = [".omp", ".pi"] as const;
+
+/** Project and home config directory names, preferred first. */
+export const CONFIG_DIR_CANDIDATES = [CONFIG_DIR_NAME, ...LEGACY_CONFIG_DIR_NAMES] as const;
 
 /** Ordered main settings filenames: canonical write target first, legacy-compatible YAML fallback second. */
 export const MAIN_CONFIG_FILENAMES = ["config.yml", "config.yaml"] as const;
@@ -34,14 +47,14 @@ export const MAIN_CONFIG_FILENAMES = ["config.yml", "config.yaml"] as const;
 /** Version (e.g. "1.0.0") */
 export const VERSION: string = version;
 
-/** Default User-Agent header string (e.g. "omp/17.2.12") */
-export const USER_AGENT = `omp/${VERSION}`;
+/** Default User-Agent header string (e.g. "pie/17.2.12") */
+export const USER_AGENT = `pie/${VERSION}`;
 
 /** Minimum Bun version */
 export const MIN_BUN_VERSION: string = engines.bun.replace(/[^0-9.]/g, "");
 
 const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const PROFILE_ENV_KEYS = ["OMP_PROFILE", "PI_PROFILE"] as const;
+const PROFILE_ENV_KEYS = ["PIE_PROFILE", "OMP_PROFILE", "PI_PROFILE"] as const;
 
 /**
  * Names Windows treats as reserved device aliases. Matches the basename
@@ -52,6 +65,15 @@ const PROFILE_ENV_KEYS = ["OMP_PROFILE", "PI_PROFILE"] as const;
  * and `con` identically.
  */
 const WINDOWS_RESERVED_BASENAME_RE = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\..*)?$/i;
+
+/**
+ * Whether `name` is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`,
+ * `COM0`-`COM9`, `LPT0`-`LPT9`). Windows reserves these in any letter case, also
+ * with an extension (`con.txt`), so no file or folder can take such a name.
+ */
+export function isWindowsReservedBasename(name: string): boolean {
+	return WINDOWS_RESERVED_BASENAME_RE.test(name);
+}
 
 /**
  * Normalize and validate a profile name. Returns `undefined` for the implicit
@@ -69,10 +91,10 @@ export function normalizeProfileName(profile: string | undefined): string | unde
 		normalized === ".." ||
 		normalized.endsWith(".") ||
 		!PROFILE_NAME_RE.test(normalized) ||
-		WINDOWS_RESERVED_BASENAME_RE.test(normalized)
+		isWindowsReservedBasename(normalized)
 	) {
 		throw new Error(
-			`Invalid OMP profile "${profile}". Profile names must match ${PROFILE_NAME_RE.source}, ` +
+			`Invalid profile "${profile}". Profile names must match ${PROFILE_NAME_RE.source}, ` +
 				`cannot be "." or "..", cannot end with ".", and cannot be a Windows reserved device name ` +
 				`(CON, PRN, AUX, NUL, COM0-9, LPT0-9, or any of those with an extension).`,
 		);
@@ -81,19 +103,25 @@ export function normalizeProfileName(profile: string | undefined): string | unde
 }
 
 /**
- * Resolve the active profile from the two profile env vars. `OMP_PROFILE` is the
- * canonical variable and takes precedence; `PI_PROFILE` is the legacy
- * compatibility fallback, consulted only when `OMP_PROFILE` is undefined. An
- * explicitly-empty `OMP_PROFILE` therefore selects the default profile rather
- * than silently inheriting `PI_PROFILE`. Delegates validation/normalization to
+ * Resolve the active profile. `PIE_PROFILE` is canonical and takes precedence;
+ * `OMP_PROFILE`, then `PI_PROFILE`, are compatibility fallbacks, each consulted
+ * only when every higher-priority variable is undefined. An explicitly-empty
+ * `PIE_PROFILE` therefore selects the default profile rather than silently
+ * inheriting `OMP_PROFILE`. Delegates validation/normalization to
  * {@link normalizeProfileName} (which throws on a syntactically invalid value).
  */
-export function resolveProfileEnv(omp: string | undefined, pi: string | undefined): string | undefined {
-	return normalizeProfileName(omp !== undefined ? omp : pi);
+export function resolveProfileEnv(
+	pie: string | undefined,
+	omp: string | undefined,
+	pi: string | undefined,
+): string | undefined {
+	if (pie !== undefined) return normalizeProfileName(pie);
+	if (omp !== undefined) return normalizeProfileName(omp);
+	return normalizeProfileName(pi);
 }
 
 function getProfileFromEnv(): string | undefined {
-	return resolveProfileEnv(process.env.OMP_PROFILE, process.env.PI_PROFILE);
+	return resolveProfileEnv(process.env.PIE_PROFILE, process.env.OMP_PROFILE, process.env.PI_PROFILE);
 }
 
 /**
@@ -102,7 +130,7 @@ function getProfileFromEnv(): string | undefined {
  * crash a bare `import` of this module with an uncaught stack trace before the
  * CLI's error handling is in scope. The default profile is used instead; the
  * CLI re-validates the env (see `runCli` in coding-agent/src/cli.ts) so the
- * user still gets a clean "Invalid OMP profile" message.
+ * user still gets a clean "Invalid profile" message.
  */
 function readProfileFromEnvSafe(): string | undefined {
 	try {
@@ -112,9 +140,32 @@ function readProfileFromEnvSafe(): string | undefined {
 	}
 }
 
-/** Profile-independent config root (~/.omp), shared by every omp profile. */
+function configDirExists(dir: string): boolean {
+	try {
+		return fs.statSync(dir).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * First existing config directory under `parent` (`.pie`, then `.omp`, then
+ * `.pi`), or `.pie` when none of them exist so new writes land on the current
+ * name. `PI_CONFIG_DIR` is a home-root override and is not applied here.
+ */
+export function resolveExistingConfigDir(parent: string): string {
+	for (const name of CONFIG_DIR_CANDIDATES) {
+		const dir = path.join(parent, name);
+		if (configDirExists(dir)) return dir;
+	}
+	return path.join(parent, CONFIG_DIR_NAME);
+}
+
+/** Profile-independent config root (~/.pie, or an existing ~/.omp / ~/.pi), shared by every profile. */
 export function getBaseConfigRoot(): string {
-	return path.join(os.homedir(), getConfigDirName());
+	const override = process.env.PI_CONFIG_DIR;
+	if (override) return path.join(os.homedir(), override);
+	return resolveExistingConfigDir(os.homedir());
 }
 
 function getProfileConfigRoot(profile: string | undefined): string {
@@ -122,8 +173,18 @@ function getProfileConfigRoot(profile: string | undefined): string {
 	return profile ? path.join(root, "profiles", profile) : root;
 }
 
-function readPiProfileFromEnvSafe(): string | undefined {
+/**
+ * The profile name a higher-priority variable bypassed by explicitly selecting
+ * the default. That name's derived agent dir must not become the default
+ * baseline. `PIE_PROFILE` set (including empty) looks at `OMP_PROFILE` then
+ * `PI_PROFILE`; otherwise an explicit `OMP_PROFILE` looks at `PI_PROFILE`.
+ */
+function readBypassedProfileFromEnvSafe(): string | undefined {
 	try {
+		if (process.env.PIE_PROFILE !== undefined) {
+			const lower = process.env.OMP_PROFILE !== undefined ? process.env.OMP_PROFILE : process.env.PI_PROFILE;
+			return normalizeProfileName(lower);
+		}
 		return normalizeProfileName(process.env.PI_PROFILE);
 	} catch {
 		return undefined;
@@ -169,10 +230,24 @@ export interface EquivalentPathOptions {
 	throughMissing?: boolean;
 }
 
+/**
+ * Drop the Windows extended-length prefix (`\\?\C:\x` → `C:\x`, `\\?\UNC\host\share` → `\\host\share`),
+ * so prefixed and plain spellings of one path agree. Other device paths (`\\?\Volume{…}\x`) have no plain
+ * spelling and stay as they are. Identity off Windows, where the prefix means nothing.
+ */
+export function stripWindowsExtendedLengthPrefix(inputPath: string): string {
+	if (process.platform !== "win32" || !inputPath.startsWith("\\\\?\\")) return inputPath;
+	const rest = inputPath.slice(4);
+	if (/^[a-z]:/i.test(rest)) return rest;
+	return /^unc\\/i.test(rest) ? `\\\\${rest.slice(4)}` : inputPath;
+}
+
 export function resolveEquivalentPath(inputPath: string, options?: EquivalentPathOptions): string {
-	const resolvedPath = path.resolve(inputPath);
+	const resolvedPath = path.resolve(stripWindowsExtendedLengthPrefix(inputPath));
+	// Windows 8.3 aliases survive `realpathSync`; expand them so short and long spellings agree.
+	// Only an existing path can be expanded, so a missing suffix is joined after its ancestor's expansion.
 	try {
-		return fs.realpathSync(resolvedPath);
+		return expandWindowsLongPath(fs.realpathSync(resolvedPath));
 	} catch {
 		if (!options?.throughMissing) return resolvedPath;
 	}
@@ -184,16 +259,20 @@ export function resolveEquivalentPath(inputPath: string, options?: EquivalentPat
 		missing.unshift(path.basename(current));
 		current = parent;
 		try {
-			return path.join(fs.realpathSync(current), ...missing);
+			return path.join(expandWindowsLongPath(fs.realpathSync(current)), ...missing);
 		} catch {
 			// Keep walking: a higher ancestor may exist.
 		}
 	}
 }
 
-export function normalizePathForComparison(inputPath: string): string {
-	const resolvedPath = resolveEquivalentPath(inputPath);
+function comparablePath(inputPath: string, options?: EquivalentPathOptions): string {
+	const resolvedPath = resolveEquivalentPath(inputPath, options);
 	return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
+export function normalizePathForComparison(inputPath: string): string {
+	return comparablePath(inputPath);
 }
 
 /**
@@ -204,16 +283,32 @@ export function normalizePathForComparison(inputPath: string): string {
  * candidate against several static roots can normalize each side once and
  * reuse the public helpers' containment semantics without repeating realpath
  * work.
+ *
+ * The comparison itself is lexical: it never resolves symlinks. Callers that
+ * want a purely lexical check may pass `path.resolve()`d paths instead, as long
+ * as both sides are prepared the same way.
  */
 export function relativePathWithinNormalizedRoot(normalizedRoot: string, normalizedCandidate: string): string | null {
 	const relative = path.relative(normalizedRoot, normalizedCandidate);
-	if (relative !== "" && (relative.startsWith("..") || path.isAbsolute(relative))) return null;
+	// `..name` is a child; only a `..` segment leaves the root.
+	if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
 	return relative;
 }
 
-export function pathIsWithin(root: string, candidate: string): boolean {
+/**
+ * Lexical containment: `candidate` is `root` itself or below it. Symlinks are not resolved; the
+ * comparison is `path.relative`'s, so it follows the platform (case-insensitive on Windows).
+ * Callers resolve or normalize both sides first. Use {@link pathIsWithin} to compare through
+ * symlinks.
+ */
+export function pathIsWithinLexical(root: string, candidate: string): boolean {
+	return relativePathWithinNormalizedRoot(root, candidate) !== null;
+}
+
+/** `options` apply to `candidate` only. */
+export function pathIsWithin(root: string, candidate: string, options?: EquivalentPathOptions): boolean {
 	const normalizedRoot = normalizePathForComparison(root);
-	const normalizedCandidate = normalizePathForComparison(candidate);
+	const normalizedCandidate = comparablePath(candidate, options);
 	return relativePathWithinNormalizedRoot(normalizedRoot, normalizedCandidate) !== null;
 }
 
@@ -264,25 +359,23 @@ export function __resetProjectDirCacheForTests(): void {
 	projectDir = undefined;
 }
 
-/** Whether a path is absent or not a directory. Other stat failures return false. */
-export async function directoryIsMissing(dir: string): Promise<boolean> {
+/** Whether a path is absent or not a directory; `strict` propagates non-missing stat failures. */
+export async function directoryIsMissing(dir: string, options?: { strict?: boolean }): Promise<boolean> {
 	try {
 		return !(await fs.promises.stat(dir)).isDirectory();
 	} catch (error) {
-		return isEnoent(error) || isEnotdir(error);
+		if (isEnoent(error) || isEnotdir(error)) return true;
+		if (options?.strict) throw error;
+		return false;
 	}
 }
 
-/**
- * Whether `dir` resolves to an existing directory. Any stat failure — a deleted
- * path (ENOENT), permission error, or a non-directory — returns `false`, so
- * callers can decide whether a directory is safe to `chdir` into or adopt as a
- * working directory before {@link setProjectDir} throws on it.
- */
-export async function directoryExists(dir: string): Promise<boolean> {
+/** Whether a path is an existing directory; `strict` propagates non-missing stat failures. */
+export async function directoryExists(dir: string, options?: { strict?: boolean }): Promise<boolean> {
 	try {
 		return (await fs.promises.stat(dir)).isDirectory();
-	} catch {
+	} catch (error) {
+		if (options?.strict && !isEnoent(error) && !isEnotdir(error)) throw error;
 		return false;
 	}
 }
@@ -314,13 +407,16 @@ export function directoryIsEnterableSync(dir: string): boolean {
 }
 
 /**
- * Project directory when it is enterable, otherwise a safe fallback.
- * Used by spawns that must preserve project-relative behavior when healthy.
+ * `dir` (default: the project directory) when it is enterable, otherwise the
+ * project directory, otherwise the home directory. Used by spawns that must
+ * preserve directory-relative behavior when healthy but still start after the
+ * directory was removed (e.g. a deleted worktree).
  */
-export function getSafeProjectCwd(): string {
+export function getSafeProjectCwd(dir?: string): string {
+	if (dir !== undefined && directoryIsEnterableSync(dir)) return dir;
 	try {
-		const dir = getProjectDir();
-		if (directoryIsEnterableSync(dir)) return dir;
+		const projectDir = getProjectDir();
+		if (directoryIsEnterableSync(projectDir)) return projectDir;
 	} catch {}
 	return os.homedir();
 }
@@ -330,10 +426,28 @@ export function getConfigDirName(): string {
 	return process.env.PI_CONFIG_DIR || CONFIG_DIR_NAME;
 }
 
-/** Get the config agent directory name relative to home (e.g. ".omp/agent" or PI_CONFIG_DIR + "/agent"). */
-export function getConfigAgentDirName(): string {
-	const profile = getActiveProfile();
-	return profile ? path.join(getConfigDirName(), "profiles", profile, "agent") : `${getConfigDirName()}/agent`;
+/** XDG app directory names, preferred first. An existing `omp` tree is used when `pie` is absent. */
+const XDG_APP_NAMES = [APP_NAME, "omp"] as const;
+
+/**
+ * Existing XDG app directory under `base`. With a profile, only that profile's
+ * directory counts — the base app root must not relocate a named profile.
+ */
+function resolveXdgAppDir(base: string, profile?: string): string | undefined {
+	try {
+		for (const name of XDG_APP_NAMES) {
+			const appRoot = path.join(base, name);
+			if (profile) {
+				const profilePath = path.join(appRoot, "profiles", profile);
+				if (fs.existsSync(profilePath)) return profilePath;
+			} else if (fs.existsSync(appRoot)) {
+				return appRoot;
+			}
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
 }
 
 // =============================================================================
@@ -341,6 +455,9 @@ export function getConfigAgentDirName(): string {
 // =============================================================================
 
 type XdgCategory = "data" | "state" | "cache";
+
+const WORKTREES_SUBDIR = "wt";
+const REMOTE_SUBDIR = "remote";
 
 /**
  * Resolves and caches all omp directory paths. On Linux, when XDG environment
@@ -354,12 +471,23 @@ class DirResolver {
 
 	// Per-category base dirs. Without XDG, all three equal configRoot / agentDir.
 	// With XDG on Linux, they point to $XDG_*_HOME/omp/.
-	readonly #rootDirs: Record<XdgCategory, string>;
+	readonly rootDirs: Readonly<Record<XdgCategory, string>>;
 	readonly #agentDirs: Record<XdgCategory, string>;
-	readonly #baseRootDirs: Record<XdgCategory, string>;
+	readonly baseRootDirs: Readonly<Record<XdgCategory, string>>;
 
-	readonly #rootCache = new Map<string, string>();
-	readonly #agentCache = new Map<string, string>();
+	// Memoized subdirectory paths, keyed by category first: one subdir string resolves to a different base per category.
+	readonly #rootCache: Record<XdgCategory | "config", Map<string, string>> = {
+		config: new Map(),
+		data: new Map(),
+		state: new Map(),
+		cache: new Map(),
+	};
+	readonly #agentCache: Record<XdgCategory | "config", Map<string, string>> = {
+		config: new Map(),
+		data: new Map(),
+		state: new Map(),
+		cache: new Map(),
+	};
 
 	constructor(options: { agentDirOverride?: string; profile?: string } = {}) {
 		const profile = normalizeProfileName(options.profile);
@@ -371,14 +499,15 @@ class DirResolver {
 		const isDefault = this.agentDir === defaultAgent;
 
 		// XDG is a Linux convention. On supported platforms, default profile state
-		// resolves under $XDG_*_HOME/omp once `omp config init-xdg` has migrated
-		// the user's data. Named profiles follow a stricter rule: the XDG choice
-		// is keyed on the profile-specific XDG path, never the base app root.
+		// resolves under $XDG_*_HOME/pie when that directory exists, otherwise an
+		// existing $XDG_*_HOME/omp, once `pie config init-xdg` has migrated the
+		// user's data. Named profiles follow a stricter rule: the XDG choice is
+		// keyed on the profile-specific XDG path, never the base app root.
 		//
 		// Why: if we consulted the base app root for named profiles too, the same
-		// profile could resolve to `~/.omp/profiles/<name>` on first activation
-		// (when no $XDG_*_HOME/omp exists yet) and then silently move to
-		// `$XDG_*_HOME/omp/profiles/<name>` the moment the base appeared, orphaning
+		// profile could resolve to `~/.pie/profiles/<name>` on first activation
+		// (when no $XDG_*_HOME/pie exists yet) and then silently move to
+		// `$XDG_*_HOME/pie/profiles/<name>` the moment the base appeared, orphaning
 		// the earlier state. Pinning on the profile path means a profile's location
 		// is decided at first activation and stays put until the user explicitly
 		// migrates it (e.g. by mkdir'ing the XDG profile dir).
@@ -390,16 +519,7 @@ class DirResolver {
 			const resolveIf = (envVar: string) => {
 				const value = process.env[envVar];
 				if (!value) return undefined;
-				try {
-					const appRoot = path.join(value, APP_NAME);
-					if (profile) {
-						const profilePath = path.join(appRoot, "profiles", profile);
-						if (fs.existsSync(profilePath)) return profilePath;
-						return undefined;
-					}
-					return fs.existsSync(appRoot) ? appRoot : undefined;
-				} catch {}
-				return undefined;
+				return resolveXdgAppDir(value, profile);
 			};
 			xdgData = resolveIf("XDG_DATA_HOME");
 			xdgState = resolveIf("XDG_STATE_HOME");
@@ -415,14 +535,10 @@ class DirResolver {
 			if (!xdgPlatform) return undefined;
 			const value = process.env[envVar];
 			if (!value) return undefined;
-			try {
-				const appRoot = path.join(value, APP_NAME);
-				return fs.existsSync(appRoot) ? appRoot : undefined;
-			} catch {}
-			return undefined;
+			return resolveXdgAppDir(value);
 		};
 
-		this.#rootDirs = {
+		this.rootDirs = {
 			data: xdgData ?? this.configRoot,
 			state: xdgState ?? this.configRoot,
 			cache: xdgCache ?? this.configRoot,
@@ -434,7 +550,7 @@ class DirResolver {
 			cache: xdgCache ?? this.agentDir,
 		};
 		const baseRoot = getBaseConfigRoot();
-		this.#baseRootDirs = {
+		this.baseRootDirs = {
 			data: resolveBase("XDG_DATA_HOME") ?? baseRoot,
 			state: resolveBase("XDG_STATE_HOME") ?? baseRoot,
 			cache: resolveBase("XDG_CACHE_HOME") ?? baseRoot,
@@ -443,27 +559,29 @@ class DirResolver {
 
 	/** Profile-independent config-root subdirectory, with optional XDG override. Shared across profiles. */
 	baseRootSubdir(subdir: string, xdg?: XdgCategory): string {
-		return path.join(xdg ? this.#baseRootDirs[xdg] : getBaseConfigRoot(), subdir);
+		return path.join(xdg ? this.baseRootDirs[xdg] : getBaseConfigRoot(), subdir);
 	}
 
 	/** Config-root subdirectory, with optional XDG override. */
 	rootSubdir(subdir: string, xdg?: XdgCategory): string {
-		const cached = this.#rootCache.get(subdir);
+		const cache = this.#rootCache[xdg ?? "config"];
+		const cached = cache.get(subdir);
 		if (cached) return cached;
-		const base = xdg ? this.#rootDirs[xdg] : this.configRoot;
+		const base = xdg ? this.rootDirs[xdg] : this.configRoot;
 		const result = path.join(base, subdir);
-		this.#rootCache.set(subdir, result);
+		cache.set(subdir, result);
 		return result;
 	}
 
 	/** Agent subdirectory, with optional XDG override. */
 	agentSubdir(userAgentDir: string | undefined, subdir: string, xdg?: XdgCategory): string {
 		if (!userAgentDir || userAgentDir === this.agentDir) {
-			const cached = this.#agentCache.get(subdir);
+			const cache = this.#agentCache[xdg ?? "config"];
+			const cached = cache.get(subdir);
 			if (cached) return cached;
 			const base = xdg ? this.#agentDirs[xdg] : this.agentDir;
 			const result = path.join(base, subdir);
-			this.#agentCache.set(subdir, result);
+			cache.set(subdir, result);
 			return result;
 		}
 		return path.join(userAgentDir, subdir);
@@ -500,7 +618,7 @@ let activeProfile = readProfileFromEnvSafe();
 function resolveActiveAgentDirOverride(): string | undefined {
 	return activeProfile
 		? undefined
-		: resolvePreProfileAgentDir(undefined, process.env.PI_CODING_AGENT_DIR, readPiProfileFromEnvSafe());
+		: resolvePreProfileAgentDir(undefined, process.env.PI_CODING_AGENT_DIR, readBypassedProfileFromEnvSafe());
 }
 
 let dirs = new DirResolver({
@@ -521,7 +639,7 @@ let dirs = new DirResolver({
 let preProfileAgentDirEnv: string | undefined = resolvePreProfileAgentDir(
 	activeProfile,
 	process.env.PI_CODING_AGENT_DIR,
-	activeProfile ?? readPiProfileFromEnvSafe(),
+	activeProfile ?? readBypassedProfileFromEnvSafe(),
 );
 // Anchor home for the resolver. Captured at module load to stay stable across
 // test mocks of `os.homedir()`. `getPluginsDir(home)` compares against this so
@@ -555,6 +673,28 @@ export function getConfigRootDir(): string {
 	return dirs.configRoot;
 }
 
+/** Omp-owned state locations and the checkout bases intentionally hosted within them. */
+export function getManagedFileChangeRoots(): { stateRoots: string[]; workRoots: string[] } {
+	const base = getBaseConfigRoot();
+	const stateRoots = new Set([base, dirs.configRoot, dirs.agentDir]);
+	for (const category of ["data", "state", "cache"] as const) {
+		stateRoots.add(dirs.rootDirs[category]);
+		stateRoots.add(dirs.baseRootDirs[category]);
+	}
+	// A named profile can coexist with a relocated default agent in this process.
+	if (preProfileAgentDirEnv) stateRoots.add(path.resolve(preProfileAgentDirEnv));
+
+	// Legacy and XDG layouts can coexist after migration. Keep managed checkouts
+	// visible in either, but don't treat a state/cache root as a checkout base.
+	const workRoots = new Set([getWorktreesDir(), getRemoteDir()]);
+	for (const root of new Set([base, dirs.configRoot, dirs.baseRootDirs.data, dirs.rootDirs.data])) {
+		workRoots.add(path.join(root, WORKTREES_SUBDIR));
+		workRoots.add(path.join(root, REMOTE_SUBDIR));
+	}
+	for (const root of stateRoots) workRoots.delete(root);
+	return { stateRoots: [...stateRoots], workRoots: [...workRoots] };
+}
+
 /** Set the coding agent directory. Creates a fresh resolver, invalidating all cached paths. */
 export function setAgentDir(dir: string): void {
 	activeProfile = undefined;
@@ -578,7 +718,7 @@ export function __resetProfileSnapshotForTests(): void {
 	preProfileAgentDirEnv = resolvePreProfileAgentDir(
 		activeProfile,
 		process.env.PI_CODING_AGENT_DIR,
-		activeProfile ?? readPiProfileFromEnvSafe(),
+		activeProfile ?? readBypassedProfileFromEnvSafe(),
 	);
 }
 
@@ -594,6 +734,36 @@ export function __resetDirsFromEnvForTests(): void {
 	refreshDirsFromEnv();
 }
 
+/** `process.env` keys {@link setAgentDir} and {@link setProfile} write. */
+const AGENT_DIR_ENV_KEYS = ["PI_CODING_AGENT_DIR", ...PROFILE_ENV_KEYS] as const;
+
+/**
+ * Test-only: capture the profile + directory state — the active profile, the
+ * resolver, the pre-profile `PI_CODING_AGENT_DIR` snapshot, and the
+ * `PI_CODING_AGENT_DIR`/`OMP_PROFILE`/`PI_PROFILE` env values — and return a
+ * function that puts exactly that state back (an absent env value stays
+ * absent). Unlike {@link __resetDirsFromEnvForTests}, the restore derives
+ * nothing from the environment: the env cannot tell the active profile from an
+ * `OMP_PROFILE` written after module load, and it does not hold the pre-profile
+ * agent dir `setProfile(undefined)` returns to. Production code MUST NOT call
+ * this.
+ */
+export function __saveDirsForTests(): () => void {
+	const savedProfile = activeProfile;
+	const savedDirs = dirs;
+	const savedPreProfileAgentDirEnv = preProfileAgentDirEnv;
+	const savedEnv = AGENT_DIR_ENV_KEYS.map(key => [key, process.env[key]] as const);
+	return () => {
+		activeProfile = savedProfile;
+		dirs = savedDirs;
+		preProfileAgentDirEnv = savedPreProfileAgentDirEnv;
+		for (const [key, value] of savedEnv) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	};
+}
+
 /** Activate a named profile. Passing undefined or "default" returns to the default profile. */
 export function setProfile(profile: string | undefined): void {
 	const next = normalizeProfileName(profile);
@@ -606,12 +776,13 @@ export function setProfile(profile: string | undefined): void {
 		preProfileAgentDirEnv = resolvePreProfileAgentDir(
 			undefined,
 			process.env.PI_CODING_AGENT_DIR,
-			readPiProfileFromEnvSafe(),
+			readBypassedProfileFromEnvSafe(),
 		);
 	}
 	activeProfile = next;
 	if (activeProfile) {
 		dirs = new DirResolver({ profile: activeProfile });
+		process.env.PIE_PROFILE = activeProfile;
 		process.env.OMP_PROFILE = activeProfile;
 		process.env.PI_PROFILE = activeProfile;
 		process.env.PI_CODING_AGENT_DIR = dirs.agentDir;
@@ -642,9 +813,9 @@ export function getAgentDir(): string {
 	return dirs.agentDir;
 }
 
-/** Get the project-local config directory (.omp). */
+/** Get the project-local config directory (`.pie`, or an existing `.omp` / `.pi`). */
 export function getProjectAgentDir(cwd: string = getProjectDir()): string {
-	return path.join(cwd, CONFIG_DIR_NAME);
+	return resolveExistingConfigDir(cwd);
 }
 
 // =============================================================================
@@ -656,6 +827,29 @@ export function getReportsDir(): string {
 	return dirs.rootSubdir("reports", "state");
 }
 
+/** Get the debug signal directory (~/.omp/debug): `omp debug` request and result files, keyed by pid. */
+export function getDebugSignalDir(): string {
+	return dirs.rootSubdir("debug", "state");
+}
+
+/**
+ * Get the self-update state directory (~/.omp/update): the background
+ * auto-update's status file and worker log, and the lock that keeps two
+ * installs (`omp update`, auto-update) from running at once.
+ */
+export function getUpdateStateDir(): string {
+	return dirs.rootSubdir("update", "state");
+}
+
+/**
+ * Return a per-user directory (`<tmpdir>/<prefix>-<uid>`) under the OS temp dir
+ * so `bun test` state never collides across accounts sharing `/tmp`.
+ */
+export function getTestTempDir(prefix: string): string {
+	const uid = typeof process.getuid === "function" ? process.getuid() : os.userInfo().username;
+	return path.join(os.tmpdir(), `${prefix}-${uid}`);
+}
+
 /**
  * Get the logs directory (~/.omp/logs). `bun test` processes get
  * `<tmpdir>/omp-test-logs-<uid>` instead, so suites never write into the
@@ -664,15 +858,14 @@ export function getReportsDir(): string {
  */
 export function getLogsDir(): string {
 	if (isBunTestRuntime()) {
-		const uid = typeof process.getuid === "function" ? process.getuid() : os.userInfo().username;
-		return path.join(os.tmpdir(), `omp-test-logs-${uid}`);
+		return getTestTempDir("omp-test-logs");
 	}
 	return dirs.rootSubdir("logs", "state");
 }
 
 /**
  * Local-timezone `YYYY-MM-DD` day key (zero-padded), formatted exactly like
- * the rotating log sink's file naming: log files are named `omp.<day>.<pid>.log`
+ * the rotating log sink's file naming: log files are named `pie.<day>.<pid>.log`
  * with the LOCAL day, not the UTC day `toISOString()` yields. Anything that
  * computes "today's" log path or matches same-day log files by name must use
  * this key, or between local midnight and UTC midnight it points at files that
@@ -682,7 +875,7 @@ export function localDay(date: Date): string {
 	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-/** Get this process's dated log path (~/.omp/logs/omp.YYYY-MM-DD.PID.log, local-day named like the rotating sink). */
+/** Get this process's dated log path (~/.pie/logs/pie.YYYY-MM-DD.PID.log, local-day named like the rotating sink). */
 export function getLogPath(date = new Date(), pid = process.pid): string {
 	return path.join(getLogsDir(), `${APP_NAME}.${localDay(date)}.${pid}.log`);
 }
@@ -699,7 +892,9 @@ export function getLogPath(date = new Date(), pid = process.pid): string {
  */
 export function getPluginsDir(home?: string): string {
 	if (home !== undefined && home !== RESOLVER_HOME) {
-		return path.join(home, getConfigDirName(), "plugins");
+		const override = process.env.PI_CONFIG_DIR;
+		const root = override ? path.join(home, override) : resolveExistingConfigDir(home);
+		return path.join(root, "plugins");
 	}
 	return dirs.rootSubdir("plugins", "data");
 }
@@ -721,7 +916,7 @@ export function getPluginsLockfile(home?: string): string {
 
 /** Get the remote mount directory (~/.omp/remote). */
 export function getRemoteDir(): string {
-	return dirs.rootSubdir("remote", "data");
+	return dirs.rootSubdir(REMOTE_SUBDIR, "data");
 }
 
 /**
@@ -770,7 +965,11 @@ export function setWorktreesDir(dir: string | undefined): string | undefined {
  * ignored and resolution falls through.
  */
 export function getWorktreesDir(): string {
-	return resolveAbsoluteDir(process.env.OMP_WORKTREE_DIR) ?? worktreesDirOverride ?? dirs.rootSubdir("wt", "data");
+	return (
+		resolveAbsoluteDir(process.env.OMP_WORKTREE_DIR) ??
+		worktreesDirOverride ??
+		dirs.rootSubdir(WORKTREES_SUBDIR, "data")
+	);
 }
 
 /** Get the SSH control socket directory (~/.omp/ssh-control). */
@@ -788,9 +987,19 @@ export function getPythonEnvDir(): string {
 	return dirs.rootSubdir("python-env", "data");
 }
 
+/** Get managed Ghidra installs, JDK, PyGhidra venv and Gradle cache (~/.omp/ghidra). */
+export function getGhidraDir(): string {
+	return dirs.rootSubdir("ghidra", "data");
+}
+
 /** Get the shared Python gateway state directory (~/.omp/agent/python-gateway; XDG default: $XDG_STATE_HOME/omp/python-gateway). */
 export function getPythonGatewayDir(): string {
 	return dirs.agentSubdir(undefined, "python-gateway", "state");
+}
+
+/** Get the managed Antigravity CLI directory (~/.omp/antigravity-cli): the `agy` binary and its isolated state. */
+export function getAntigravityCliDir(): string {
+	return dirs.rootSubdir("antigravity-cli", "data");
 }
 
 /** Get the puppeteer sandbox directory (~/.omp/puppeteer). */
@@ -798,9 +1007,23 @@ export function getPuppeteerDir(): string {
 	return dirs.rootSubdir("puppeteer", "cache");
 }
 
+/**
+ * Get where the WebKit browser engine's host executable is installed: `ABHost` (`ABHost.exe` on Windows)
+ * in the ABKit engine directory `~/.o2/lib/abkit`. The location is shared with Tern, so it is outside omp's
+ * own directories.
+ */
+export function getWebKitHostPath(platform: NodeJS.Platform = process.platform): string {
+	return path.join(os.homedir(), ".o2", "lib", "abkit", platform === "win32" ? "ABHost.exe" : "ABHost");
+}
+
 /** Get the browser relay extension install directory (~/.omp/browser-relay). */
 export function getBrowserRelayDir(): string {
 	return dirs.rootSubdir("browser-relay", "data");
+}
+
+/** Get the install registry shared by every omp profile and browser. */
+export function getBrowserRelayInstallRegistryFile(): string {
+	return dirs.baseRootSubdir(path.join("browser-relay", "installs.json"));
 }
 
 /** Get the profile root for Chromium browsers the browser tool spawns via `app.path` (~/.omp/browser-profiles). */
@@ -881,9 +1104,23 @@ export function getAuthBrokerSnapshotCachePath(): string {
 	return dirs.rootSubdir(path.join("cache", "auth-broker-snapshot.enc"), "cache");
 }
 
+/**
+ * Get the cached OpenAI Codex client version record
+ * (~/.omp/agent/codex-client-version.json; XDG default: $XDG_CACHE_HOME/omp/codex-client-version.json).
+ * It is a refetchable cache, not config, so it belongs under the cache dir.
+ */
+export function getCodexClientVersionPath(agentDir?: string): string {
+	return dirs.agentSubdir(agentDir, "codex-client-version.json", "cache");
+}
+
 /** Get the commit-author avatar cache directory (~/.omp/cache/avatars). */
 export function getAvatarCacheDir(): string {
 	return dirs.rootSubdir(path.join("cache", "avatars"), "cache");
+}
+
+/** Get the directory holding the `bun` stub a compiled omp appends to its JS eval kernel's PATH (~/.omp/cache/bun-stub). */
+export function getBunStubDir(): string {
+	return dirs.rootSubdir(path.join("cache", "bun-stub"), "cache");
 }
 
 /** Get the local FastEmbed model cache directory (~/.omp/cache/fastembed). */
@@ -959,9 +1196,25 @@ export function getLastChangelogVersionPath(agentDir?: string): string {
 	return dirs.agentSubdir(agentDir, "last-changelog-version", "state");
 }
 
+/**
+ * Get the foreign config review marker (~/.omp/agent/foreign-config-reviewed; XDG default:
+ * $XDG_STATE_HOME/omp/foreign-config-reviewed). Copies a legacy agent-dir marker to the XDG
+ * path on first resolve, so a review answered before enabling XDG is not asked again.
+ */
+export function getForeignConfigReviewedPath(agentDir?: string): string {
+	const marker = dirs.agentSubdir(agentDir, "foreign-config-reviewed", "state");
+	adoptLegacyFile(path.join(agentDir ?? dirs.agentDir, "foreign-config-reviewed"), marker);
+	return marker;
+}
+
 /** Get the path to history.db (SQLite database for session history). */
 export function getHistoryDbPath(agentDir?: string): string {
 	return dirs.agentSubdir(agentDir, "history.db", "data");
+}
+
+/** Get the path to transcripts.db (full-text index of session transcripts). */
+export function getTranscriptIndexDbPath(agentDir?: string): string {
+	return dirs.agentSubdir(agentDir, "transcripts.db", "data");
 }
 
 /** Get the path to models.db (model cache database). */
@@ -969,19 +1222,33 @@ export function getModelDbPath(agentDir?: string): string {
 	return dirs.agentSubdir(agentDir, "models.db", "data");
 }
 
-/** Get the tiny title model cache directory (~/.omp/agent/cache/tiny-models). */
+/**
+ * Get the agent cache root (~/.omp/agent/cache; XDG default: $XDG_CACHE_HOME/omp/cache).
+ * Regenerable per-agent files go under a feature-named subdirectory of it.
+ */
+export function getAgentCacheDir(agentDir?: string): string {
+	return dirs.agentSubdir(agentDir, "cache", "cache");
+}
+
+/** Get the tiny title model cache directory (~/.omp/agent/cache/tiny-models; XDG default: $XDG_CACHE_HOME/omp/cache/tiny-models). */
 export function getTinyModelsCacheDir(agentDir?: string): string {
-	return dirs.agentSubdir(agentDir, path.join("cache", "tiny-models"), "cache");
+	return path.join(getAgentCacheDir(agentDir), "tiny-models");
 }
 
 /** Get the document conversion cache directory (~/.omp/agent/cache/document-conversions; XDG default: $XDG_CACHE_HOME/omp/cache/document-conversions). */
 export function getDocumentConversionCacheDir(agentDir?: string): string {
-	return dirs.agentSubdir(agentDir, path.join("cache", "document-conversions"), "cache");
+	return path.join(getAgentCacheDir(agentDir), "document-conversions");
 }
 /** Get the composer speculative cache database (~/.omp/agent/cache/composer.db; XDG default: $XDG_CACHE_HOME/omp/cache/composer.db). */
 export function getComposerCacheDbPath(agentDir?: string): string {
-	return dirs.agentSubdir(agentDir, path.join("cache", "composer.db"), "cache");
+	return path.join(getAgentCacheDir(agentDir), "composer.db");
 }
+
+/** Get the parsed task-agent cache (~/.omp/agent/cache/task-agents.bin; XDG default: $XDG_CACHE_HOME/omp/cache/task-agents.bin). */
+export function getTaskAgentsCachePath(agentDir?: string): string {
+	return path.join(getAgentCacheDir(agentDir), "task-agents.bin");
+}
+
 /** Get the skill descriptions database (~/.omp/agent/skill-descriptions.db; XDG default: $XDG_DATA_HOME/omp/skill-descriptions.db). */
 export function getSkillDescriptionsDbPath(agentDir?: string): string {
 	return dirs.agentSubdir(agentDir, "skill-descriptions.db", "data");
@@ -1007,11 +1274,6 @@ export function getBlobsDir(agentDir?: string): string {
 /** Get the custom themes directory (~/.omp/agent/themes). */
 export function getCustomThemesDir(agentDir?: string): string {
 	return dirs.agentSubdir(agentDir, "themes");
-}
-
-/** Get the tools directory (~/.omp/agent/tools). */
-export function getToolsDir(agentDir?: string): string {
-	return dirs.agentSubdir(agentDir, "tools");
 }
 
 /** Get the slash commands directory (~/.omp/agent/commands). */
@@ -1108,38 +1370,15 @@ export function getSecretPlaceholderKeyPath(): string {
 	return keyPath;
 }
 
-/** Directory holding the per-model tiny-worker sockets and logs (~/.omp/run/tiny; XDG default: $XDG_STATE_HOME/omp/run/tiny). */
-export function getTinyWorkerRuntimeDir(): string {
-	return dirs.rootSubdir(path.join("run", "tiny"), "state");
+/** Runtime directory of the single per-user omp daemon (~/.omp/run/daemon; XDG default: $XDG_STATE_HOME/omp/run/daemon). Shared across profiles; holds its socket, token, sqlite store and unit logs. */
+export function getDaemonDir(): string {
+	return dirs.baseRootSubdir(path.join("run", "daemon"), "state");
 }
 
-/** Directory holding the per-model mnemopi embedding server endpoints and logs (~/.omp/run/mnemopi; XDG default: $XDG_STATE_HOME/omp/run/mnemopi). */
-export function getMnemopiEmbedRuntimeDir(): string {
-	return dirs.rootSubdir(path.join("run", "mnemopi"), "state");
-}
-
-/** Root directory containing every per-project daemon runtime scope (~/.omp/run/daemons; XDG default: $XDG_STATE_HOME/omp/run/daemons). */
-export function getDaemonRuntimeRoot(): string {
-	return dirs.rootSubdir(path.join("run", "daemons"), "state");
-}
-
-/** Get the daemon runtime directory for a project (~/.omp/run/daemons/<hash>; XDG default: $XDG_STATE_HOME/omp/run/daemons/<hash>). */
+/** Get the per-project runtime directory (~/.omp/run/daemons/<hash>; XDG default: $XDG_STATE_HOME/omp/run/daemons/<hash>). */
 export function getDaemonRuntimeDir(projectDir: string): string {
 	const key = Bun.hash.wyhash(path.resolve(projectDir)).toString(16).padStart(16, "0");
-	return path.join(getDaemonRuntimeRoot(), key);
-}
-
-/** Root directory containing every machine-global daemon service scope (~/.omp/run/daemons/global; XDG default: $XDG_STATE_HOME/omp/run/daemons/global). Shared across profiles. */
-export function getGlobalDaemonRuntimeRoot(): string {
-	return dirs.baseRootSubdir(path.join("run", "daemons", "global"), "state");
-}
-
-/** Get a profile-independent runtime directory for a machine-global daemon service. */
-export function getGlobalDaemonRuntimeDir(service: string): string {
-	if (!/^[a-z0-9][a-z0-9._-]*$/i.test(service)) {
-		throw new Error(`Invalid global daemon service name: ${JSON.stringify(service)}`);
-	}
-	return path.join(getGlobalDaemonRuntimeRoot(), service);
+	return path.join(dirs.rootSubdir(path.join("run", "daemons"), "state"), key);
 }
 
 /**
@@ -1149,11 +1388,6 @@ export function getGlobalDaemonRuntimeDir(service: string): string {
  */
 export function getSessionOwnersDir(): string {
 	return dirs.baseRootSubdir(path.join("run", "session-owners"), "state");
-}
-
-/** Get the provider in-flight root directory (~/.omp/run/provider-inflight; XDG default: $XDG_STATE_HOME/omp/run/provider-inflight). */
-export function getProviderInFlightRoot(): string {
-	return dirs.rootSubdir(path.join("run", "provider-inflight"), "state");
 }
 
 /** Get the marketplaces registry path (~/.omp/marketplaces.json; XDG default: $XDG_DATA_HOME/omp/marketplaces.json). Adopts a legacy registry on first XDG resolution. */
@@ -1210,14 +1444,14 @@ let cachedInstallId: string | null = null;
 
 const INSTALL_ID_FILE = "install-id";
 /**
- * Application label for usage attribution (`OMP_APP_NAME`), defaulting to
- * `omp`. Embedders that drive omp programmatically (robomp, CI bots, …) set
- * the env var so broker-side per-client burn tracking can answer "what did
- * app X use" instead of folding everything into one install-wide bucket.
+ * Application label for usage attribution (`PIE_APP_NAME`, then `OMP_APP_NAME`),
+ * defaulting to `pie`. Embedders that drive pie programmatically (robomp, CI
+ * bots, …) set the env var so broker-side per-client burn tracking can answer
+ * "what did app X use" instead of folding everything into one install-wide bucket.
  */
 export function getAppName(): string {
-	const value = process.env.OMP_APP_NAME?.trim();
-	return value ? value : "omp";
+	const value = process.env.PIE_APP_NAME?.trim() || process.env.OMP_APP_NAME?.trim();
+	return value ? value : APP_NAME;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

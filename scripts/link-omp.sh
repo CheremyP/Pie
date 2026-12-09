@@ -14,7 +14,7 @@
 set -e
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-target=$repo_root/packages/coding-agent/scripts/omp
+target=$repo_root/packages/coding-agent/scripts/pie
 
 if [ ! -x "$target" ]; then
 	echo "link-omp: target wrapper not found or not executable: $target" >&2
@@ -27,5 +27,6 @@ if [ -z "$global_bin" ]; then
 fi
 
 mkdir -p "$global_bin"
+ln -sfn "$target" "$global_bin/pie"
 ln -sfn "$target" "$global_bin/omp"
-echo "link-omp: linked $global_bin/omp -> $target"
+echo "link-omp: linked $global_bin/pie and $global_bin/omp -> $target"

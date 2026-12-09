@@ -10,18 +10,18 @@
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { readBenchmarkSnapshot } from "./benchmarks";
+import { type BenchmarkAggregate, readBenchmarkSnapshot } from "./benchmarks";
 import { readJobResult } from "./runner";
 
 export type RunStatus = "running" | "complete" | "failed" | "cancelled";
 
 /** Benchmark implementation that produced a run. */
-export type BenchmarkKind = "harbor" | "edit" | "snapcompact";
+export type BenchmarkKind = "harbor" | "edit" | "snapcompact" | "scope";
 
 /** How a run relates to its experiment's question. */
 export type RunRole = "baseline" | "variant" | "";
 
-export interface RunRow {
+export interface RunRow extends BenchmarkAggregate {
 	benchmark: BenchmarkKind;
 	jobName: string;
 	dataset: string;
@@ -43,19 +43,6 @@ export interface RunRow {
 	createdAt: number;
 	finishedAt: number | null;
 	nTotal: number;
-	done: number;
-	pass: number;
-	fail: number;
-	error: number;
-	running: number;
-	costUsd: number;
-	tokIn: number;
-	tokOut: number;
-	tokCache: number;
-	/** Benchmark-native aggregate score, when the benchmark exposes one. */
-	score: number | null;
-	/** Values keyed by the adapter's metric definitions. */
-	metrics: Record<string, number | null>;
 }
 
 export interface TraceRow {
@@ -97,7 +84,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	job_name TEXT PRIMARY KEY,
 	benchmark TEXT NOT NULL DEFAULT 'harbor',
 	dataset TEXT NOT NULL DEFAULT '',
-	agent TEXT NOT NULL DEFAULT 'omp',
+	agent TEXT NOT NULL DEFAULT 'pie',
 	models TEXT NOT NULL DEFAULT '',
 	prewalk TEXT,
 	role TEXT NOT NULL DEFAULT '',

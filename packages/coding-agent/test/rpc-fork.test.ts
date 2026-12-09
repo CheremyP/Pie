@@ -49,47 +49,28 @@ describe("RPC fork and tree navigation", () => {
 		return messageIds;
 	}
 
-	test("forks at an assistant entry: keeps it, drops later turns, leaves the source intact", async () => {
-		const [firstUser, firstReply, ...later] = await seedTwoTurns();
-		const source = await client.getState();
-
-		expect(await client.fork(firstReply)).toEqual({ cancelled: false });
-
-		const forked = await client.getState();
-		expect(forked.sessionFile).not.toBe(source.sessionFile);
-		expect(forked.sessionId).not.toBe(source.sessionId);
-		// The live process continues from the cut, not just the new file.
-		expect(forked.messageCount).toBe(2);
-		const fork = await readSessionFile(forked.sessionFile!);
-		expect(fork.messageIds).toEqual([firstUser, firstReply]);
-		expect(fork.header.parentSession).toBe(source.sessionFile);
-		expect((await readSessionFile(source.sessionFile!)).messageIds).toEqual([firstUser, firstReply, ...later]);
-	}, 30_000);
-
-	test("forks at a user entry and keeps that prompt as the last entry", async () => {
-		const [firstUser, firstReply, secondUser] = await seedTwoTurns();
-
-		expect(await client.fork(secondUser)).toEqual({ cancelled: false });
-
-		const forked = await client.getState();
-		expect(forked.messageCount).toBe(3);
-		expect((await readSessionFile(forked.sessionFile!)).messageIds).toEqual([firstUser, firstReply, secondUser]);
-	}, 30_000);
-
-	test("without entryId forks the whole session", async () => {
-		const messageIds = await seedTwoTurns();
-		const source = await client.getState();
-
-		expect(await client.fork()).toEqual({ cancelled: false });
-
-		const forked = await client.getState();
-		expect(forked.sessionFile).not.toBe(source.sessionFile);
-		expect(forked.messageCount).toBe(4);
-		const fork = await readSessionFile(forked.sessionFile!);
-		expect(fork.messageIds).toEqual(messageIds);
-		// Whole-session forks record the parent by session id (SessionManager.fork()).
-		expect(fork.header.parentSession).toBe(source.sessionId);
-	}, 30_000);
+	test.each([
+		["assistant entry", 2],
+		["user entry", 3],
+		["whole session", 4],
+	] as const)(
+		"forks %s into a new session without altering the source",
+		async (_case, length) => {
+			const ids = await seedTwoTurns();
+			const source = await client.getState();
+			const entryId = length < ids.length ? ids[length - 1] : undefined;
+			expect(await client.fork(entryId)).toEqual({ cancelled: false });
+			const forked = await client.getState();
+			expect(forked.sessionFile).not.toBe(source.sessionFile);
+			expect(forked.sessionId).not.toBe(source.sessionId);
+			expect(forked.messageCount).toBe(length);
+			const fork = await readSessionFile(forked.sessionFile!);
+			expect(fork.messageIds).toEqual(ids.slice(0, length));
+			expect(fork.header.parentSession).toBe(entryId === undefined ? source.sessionId : source.sessionFile);
+			expect((await readSessionFile(source.sessionFile!)).messageIds).toEqual(ids);
+		},
+		30_000,
+	);
 
 	test("rejects ids that are not transcript messages without switching sessions", async () => {
 		await seedTwoTurns();
@@ -108,26 +89,6 @@ describe("RPC fork and tree navigation", () => {
 		expect((await client.getState()).sessionFile).toBe(source.sessionFile);
 	}, 30_000);
 
-	test("refuses while a turn is streaming", async () => {
-		const [, firstReply] = await seedTwoTurns();
-		const source = await client.getState();
-		const idle = Promise.withResolvers<void>();
-		const unsubscribe = client.onEvent(event => {
-			if (event.type === "agent_end") idle.resolve();
-		});
-		try {
-			await client.prompt("slow");
-			expect((await client.getState()).isStreaming).toBe(true);
-
-			expect(await rejectionOf(client.fork(firstReply))).toMatchObject({ command: "fork", code: "session_busy" });
-
-			await withTimeout(idle.promise, 10_000, "Streaming turn did not finish");
-		} finally {
-			unsubscribe();
-		}
-		expect((await client.getState()).sessionFile).toBe(source.sessionFile);
-	}, 30_000);
-
 	/** Resolves on the first session event `match` accepts; register before the action that causes it. */
 	function nextEvent(match: (type: string) => boolean): Promise<void> {
 		const { promise, resolve } = Promise.withResolvers<void>();
@@ -138,6 +99,31 @@ describe("RPC fork and tree navigation", () => {
 		});
 		return promise;
 	}
+
+	/** Prompts the fixture's "slow" turn and resolves once its model call is in flight; it streams until aborted. */
+	async function startStreamingTurn(): Promise<void> {
+		const streaming = nextEvent(type => type === "notice");
+		await client.prompt("slow");
+		await withTimeout(streaming, 10_000, "Slow turn never reached the model");
+	}
+
+	test("fork and navigate_tree refuse to move a streaming session", async () => {
+		const [, firstReply] = await seedTwoTurns();
+		const source = await client.getState();
+		const idle = nextEvent(type => type === "agent_end");
+		await startStreamingTurn();
+		expect((await client.getState()).isStreaming).toBe(true);
+		expect(await rejectionOf(client.fork(firstReply))).toMatchObject({ command: "fork", code: "session_busy" });
+		expect(await rejectionOf(client.navigateTree(firstReply!))).toMatchObject({
+			command: "navigate_tree",
+			code: "session_busy",
+		});
+		await client.abort();
+		await withTimeout(idle, 10_000, "Streaming turn did not finish");
+		const state = await client.getState();
+		expect(state.sessionFile).toBe(source.sessionFile);
+		expect(state.messageCount).toBe(6);
+	}, 30_000);
 
 	test("navigate_tree moves the leaf within the same session file", async () => {
 		const [firstUser, firstReply, secondUser] = await seedTwoTurns();
@@ -174,29 +160,19 @@ describe("RPC fork and tree navigation", () => {
 		expect((await client.getState()).messageCount).toBe(4);
 	}, 30_000);
 
-	test("navigate_tree refuses while a turn is streaming", async () => {
-		const [, firstReply] = await seedTwoTurns();
-		const idle = nextEvent(type => type === "agent_end");
-		await client.prompt("slow");
-
-		expect(await rejectionOf(client.navigateTree(firstReply!))).toMatchObject({
-			command: "navigate_tree",
-			code: "session_busy",
-		});
-		await withTimeout(idle, 10_000, "Streaming turn did not finish");
-		expect((await client.getState()).messageCount).toBe(6);
-	}, 30_000);
-
 	test("navigate_tree refuses when a run starts while the summary is generated, moving nothing", async () => {
 		const [, firstReply] = await seedTwoTurns();
 		const started = nextEvent(type => type === "notice");
 
-		const navigated = client.navigateTree(firstReply!, { summarize: true, customInstructions: "slow-summary" });
+		// The fixture answers this summary only once a user bash command is running.
+		const navigated = client.navigateTree(firstReply!, { summarize: true, customInstructions: "bash-summary" });
 		await withTimeout(started, 10_000, "Branch summary never started");
-		// `bash` skips the command queue, so it runs while the summary is still being generated.
-		const bash = client.bash("sleep 3");
+		// `bash` skips the command queue, so it runs while the summary is still being generated,
+		// and keeps running until aborted below.
+		const bash = client.bash("sleep 60");
 
 		expect(await rejectionOf(navigated)).toMatchObject({ command: "navigate_tree", code: "session_busy" });
+		await client.abortBash();
 		await bash;
 		const roles = (await client.getMessages()).map(message => message.role);
 		expect(roles.slice(0, 4)).toEqual(["user", "assistant", "user", "assistant"]);

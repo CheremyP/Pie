@@ -81,12 +81,12 @@ async function resolveFile(version: string, target: string): Promise<FormulaFile
 
 // `${...}` is JS interpolation; the literal `#{bin}` below is a Ruby
 // interpolation Homebrew resolves when it evaluates the formula.
-export function renderFormula(version: string, files: Record<FormulaTarget, FormulaFile>): string {
+function renderFormula(version: string, files: Record<FormulaTarget, FormulaFile>): string {
 	// Each `url` carries `using: :nounzip` because the build files are bare
 	// Mach-O/ELF executables, not archives. Without it Homebrew's default
 	// CurlDownloadStrategy routes through UnpackStrategy::Uncompressed#extract_nestedly,
-	// which nests the file outside the staging CWD; `Dir["omp-*"].first` then
-	// returns `nil` and `bin.install nil => "omp"` raises.
+	// which nests the file outside the staging CWD; `Dir["pie-*"].first` then
+	// returns `nil` and `bin.install nil => "pie"` raises.
 	//
 	// `with_env(HOME: buildpath)` redirects the CLI's `os.homedir()` lookup to
 	// the writable staging dir so `generate_completions_from_executable` does
@@ -135,15 +135,16 @@ export function renderFormula(version: string, files: Record<FormulaTarget, Form
   end
 
   def install
-    bin.install Dir["omp-*"].first => "omp"
-    (bin/"omp").chmod 0555
+    bin.install Dir["pie-*"].first => "pie"
+    (bin/"pie").chmod 0555
+    bin.install_symlink "pie" => "omp"
     with_env(HOME: buildpath) do
-      generate_completions_from_executable(bin/"omp", "completions", shells: [:bash, :zsh, :fish])
+      generate_completions_from_executable(bin/"pie", "completions", shells: [:bash, :zsh, :fish])
     end
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/omp --version")
+    assert_match version.to_s, shell_output("#{bin}/pie --version")
   end
 end
 `;

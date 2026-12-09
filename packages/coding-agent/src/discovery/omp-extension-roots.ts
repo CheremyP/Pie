@@ -18,7 +18,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, logger, MAIN_CONFIG_FILENAMES, tryParseJson } from "@oh-my-pi/pi-utils";
+import {
+	getAgentDir,
+	getProjectAgentDir,
+	isEnoent,
+	logger,
+	MAIN_CONFIG_FILENAMES,
+	tryParseJson,
+} from "@oh-my-pi/pi-utils";
 import { YAML } from "bun";
 import { readDirEntries, readFile } from "../capability/fs";
 import type { ExtensionRootMode, LoadContext } from "../capability/types";
@@ -147,11 +154,6 @@ export function clearOmpExtensionCliRoots(): void {
 	injectedCliRootMode = "merge";
 }
 
-/** Inspect currently-injected CLI roots (read-only). Exposed for diagnostics + tests. */
-export function getInjectedOmpExtensionCliRoots(): readonly OmpExtensionRoot[] {
-	return injectedCliRoots.map(({ path: p, level }) => ({ path: p, level, name: path.basename(p) }));
-}
-
 interface ScopeDirs {
 	project: string;
 	user: string;
@@ -159,7 +161,7 @@ interface ScopeDirs {
 
 function scopeDirs(ctx: LoadContext): ScopeDirs {
 	return {
-		project: path.join(ctx.cwd, ".omp"),
+		project: getProjectAgentDir(ctx.cwd),
 		user: getAgentDir(),
 	};
 }
@@ -342,8 +344,8 @@ export async function listOmpExtensionRoots(ctx: LoadContext): Promise<OmpExtens
 /**
  * Enumerate every enabled npm/link plugin's package directory so its conventional
  * `skills/`, `hooks/`, `tools/`, `commands/`, `rules/`, `prompts/`, and
- * `.mcp.json` are wired into discovery — mirrors how `getAllPluginExtensionPaths`
- * already feeds the extension factory loader.
+ * `.mcp.json` are wired into discovery — mirrors how `listPackageExtensionModules`
+ * already feeds plugin entries to the extension factory loader.
  *
  * Marketplace installs also create runtime symlinks for enable-state persistence,
  * but their resources are discovered through the `claude-plugins` provider.

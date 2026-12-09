@@ -20,6 +20,7 @@ import { refreshBunGitCache } from "./bun-git-cache";
 import { linkPluginDirectory } from "./directory-link";
 import { type GitSource, parseGitUrl } from "./git-url";
 import { resolvePluginManifestEntries } from "./loader";
+import { DEPENDENCY_INSTALL_ARGS, readDeclaredDependencies } from "./marketplace/cache";
 import { getInstalledPluginsRegistryPath, readInstalledPluginsRegistry } from "./marketplace/registry";
 import { parsePluginId } from "./marketplace/types";
 import { extractPackageName, parsePluginSpec } from "./parser";
@@ -77,12 +78,10 @@ function validateGitSpec(spec: string): void {
 }
 
 function gitInstallSpec(original: string, source: GitSource): string {
-	// bun resolves GitHub specs natively (shorthand → tarball, inline-credential
-	// URLs → git clone with those credentials); forward them untouched.
-	if (source.host === "github.com") {
-		return original;
-	}
 	const withRef = !source.ref || source.repo.includes("#") ? source.repo : `${source.repo}#${source.ref}`;
+	// bun accepts GitHub shorthands and URLs verbatim, but reads pi's `git:`
+	// prefix as a host named "git"; only that form takes the parsed URL.
+	if (source.host === "github.com") return /^git:(?!\/\/)/i.test(original) ? withRef : original;
 	if (/^(https?|ssh):\/\//i.test(withRef) && !/^git\+/i.test(withRef)) {
 		// bun auto-detects git only for GitHub-hosted URLs — prefix `git+` so any
 		// git host is cloned via git instead of being misread as an npm tarball
@@ -149,9 +148,21 @@ type PluginPackageSnapshot =
 interface RuntimePackageJson {
 	name?: unknown;
 	version: string;
+	pie?: PluginManifest;
 	omp?: PluginManifest;
 	pi?: PluginManifest;
 }
+
+/** The plugins dir `bun.lock` before a change, or null when absent: a failed install restores or removes it. */
+async function readPluginsBunLock(): Promise<string | null> {
+	try {
+		return await Bun.file(path.join(getPluginsDir(), "bun.lock")).text();
+	} catch (err) {
+		if (!isEnoent(err)) throw err;
+		return null;
+	}
+}
+
 // =============================================================================
 // Plugin Manager
 // =============================================================================
@@ -297,7 +308,7 @@ export class PluginManager {
 		}
 
 		const name = typeof pluginPkg.name === "string" && pluginPkg.name.length > 0 ? pluginPkg.name : fallbackName;
-		const manifest: PluginManifest = pluginPkg.omp || pluginPkg.pi || { version: pluginPkg.version };
+		const manifest: PluginManifest = pluginPkg.pie ?? pluginPkg.omp ?? pluginPkg.pi ?? { version: pluginPkg.version };
 		manifest.version = pluginPkg.version;
 		const runtimeState = config.plugins[name] || {
 			version: pluginPkg.version,
@@ -333,12 +344,12 @@ export class PluginManager {
 							packageName = pkg.name;
 						}
 					} catch (err) {
+						// An unreadable manifest keeps the id's name, so its runtime link still resolves to the plugin.
 						if (!isEnoent(err)) {
 							logger.debug("Failed to inspect marketplace plugin package path", {
 								path: entry.installPath,
 								error: String(err),
 							});
-							return;
 						}
 					}
 
@@ -492,6 +503,7 @@ export class PluginManager {
 	 * - npm specs: `pkg`, `pkg@1.2.3`, `@scope/pkg`, `pkg[features]`
 	 * - namespaced git shorthand: `github:user/repo[#ref]`, `gitlab:`, `bitbucket:`,
 	 *   `codeberg:`, `sourcehut:`/`srht:`
+	 * - pi-style git shorthand: `git:github.com/user/repo`, `git:git@github.com:user/repo`
 	 * - full git URLs: `https://github.com/user/repo`, `git@github.com:user/repo`,
 	 *   `ssh://…`, `git+https://…`
 	 *
@@ -532,14 +544,7 @@ export class PluginManager {
 		// runtime-config save — must either complete entirely or leave the
 		// lockfile pointing at its pre-install state. Absent before install means
 		// "remove on rollback".
-		const bunLockPath = path.join(getPluginsDir(), "bun.lock");
-		let bunLockBefore: string | null;
-		try {
-			bunLockBefore = await Bun.file(bunLockPath).text();
-		} catch (err) {
-			if (!isEnoent(err)) throw err;
-			bunLockBefore = null;
-		}
+		const bunLockBefore = await readPluginsBunLock();
 		const depsBefore = await this.#readDeps(pkgJsonPath);
 		const packageInstallSpec = gitSource ? gitInstallSpec(spec.packageName, gitSource) : spec.packageName;
 		const existingActualName = gitSource
@@ -644,7 +649,7 @@ export class PluginManager {
 			}
 
 			const pkgPath = path.join(getPluginsNodeModules(), actualName, "package.json");
-			let pkg: { name: string; version: string; omp?: PluginManifest; pi?: PluginManifest };
+			let pkg: { name: string; version: string; pie?: PluginManifest; omp?: PluginManifest; pi?: PluginManifest };
 			try {
 				pkg = await Bun.file(pkgPath).json();
 			} catch (err) {
@@ -653,7 +658,7 @@ export class PluginManager {
 				}
 				throw err;
 			}
-			const manifest: PluginManifest = pkg.omp || pkg.pi || { version: pkg.version };
+			const manifest: PluginManifest = pkg.pie ?? pkg.omp ?? pkg.pi ?? { version: pkg.version };
 			manifest.version = pkg.version;
 
 			// Resolve enabled features
@@ -901,7 +906,7 @@ export class PluginManager {
 		const absolutePath = path.resolve(this.#cwd, localPath);
 
 		const pkgFilePath = path.join(absolutePath, "package.json");
-		let pkg: { name?: string; version: string; omp?: PluginManifest; pi?: PluginManifest };
+		let pkg: { name?: string; version: string; pie?: PluginManifest; omp?: PluginManifest; pi?: PluginManifest };
 		try {
 			pkg = await Bun.file(pkgFilePath).json();
 		} catch (err) {
@@ -928,7 +933,7 @@ export class PluginManager {
 
 		await linkPluginDirectory(absolutePath, linkPath);
 
-		const manifest: PluginManifest = pkg.omp || pkg.pi || { version: pkg.version };
+		const manifest: PluginManifest = pkg.pie ?? pkg.omp ?? pkg.pi ?? { version: pkg.version };
 		manifest.version = pkg.version;
 
 		// Add to runtime config
@@ -1106,7 +1111,13 @@ export class PluginManager {
 			const pluginPkgPath = path.join(pluginPath, "package.json");
 			const fromDependencies = name in deps;
 
-			let pluginPkg: { version: string; description?: string; omp?: PluginManifest; pi?: PluginManifest };
+			let pluginPkg: {
+				version: string;
+				description?: string;
+				pie?: PluginManifest;
+				omp?: PluginManifest;
+				pi?: PluginManifest;
+			};
 			try {
 				pluginPkg = await Bun.file(pluginPkgPath).json();
 			} catch (err) {
@@ -1138,7 +1149,12 @@ export class PluginManager {
 					}
 					continue;
 				}
-				throw err;
+				checks.push({
+					name: `plugin:${name}`,
+					status: "error",
+					message: `Cannot read package.json: ${err instanceof Error ? err.message : String(err)}`,
+				});
+				continue;
 			}
 			// Config-only entries are live local links whose source version may
 			// change without relinking; drift only applies to managed dependencies.
@@ -1166,8 +1182,8 @@ export class PluginManager {
 				}
 			}
 
-			const hasManifest = !!(pluginPkg.omp || pluginPkg.pi);
-			const manifest: PluginManifest | undefined = pluginPkg.omp || pluginPkg.pi;
+			const manifest: PluginManifest | undefined = pluginPkg.pie ?? pluginPkg.omp ?? pluginPkg.pi;
+			const hasManifest = !!manifest;
 
 			checks.push({
 				name: `plugin:${name}`,
@@ -1232,6 +1248,49 @@ export class PluginManager {
 			}
 		}
 
+		// Marketplace plugins install into their own cache directories, which the shared node_modules
+		// check above never reads. Each one's declared dependencies must resolve from its own node_modules,
+		// in the user registry and in the active project's registry.
+		const registryPaths = [getInstalledPluginsRegistryPath(), await resolveActiveProjectRegistryPath(this.#cwd)];
+		const checkedInstallPaths = new Set<string>();
+		for (const registryPath of registryPaths) {
+			if (!registryPath) continue;
+			const marketplaceRegistry = await readInstalledPluginsRegistry(registryPath);
+			for (const [pluginId, entries] of Object.entries(marketplaceRegistry.plugins)) {
+				for (const entry of entries) {
+					if (checkedInstallPaths.has(entry.installPath)) continue;
+					checkedInstallPaths.add(entry.installPath);
+					const isInstalled = (dependency: string) =>
+						fs.existsSync(path.join(entry.installPath, "node_modules", dependency));
+					let declared: string[];
+					try {
+						declared = await readDeclaredDependencies(entry.installPath);
+					} catch (error) {
+						// One unreadable manifest fails its own check, not the whole doctor run.
+						checks.push({
+							name: `marketplace:${pluginId}:dependencies`,
+							status: "error",
+							message: `Cannot read package.json: ${error instanceof Error ? error.message : String(error)}`,
+						});
+						continue;
+					}
+					const missing = declared.filter(dependency => !isInstalled(dependency));
+					if (missing.length === 0) continue;
+					let fixed = false;
+					if (options.fix) {
+						const install = await runBunCli(DEPENDENCY_INSTALL_ARGS, entry.installPath);
+						fixed = install.exitCode === 0 && missing.every(isInstalled);
+					}
+					checks.push({
+						name: `marketplace:${pluginId}:dependencies`,
+						status: fixed ? "ok" : "error",
+						message: `${fixed ? "Installed missing" : "Missing"} dependencies: ${missing.join(", ")}`,
+						fixed,
+					});
+				}
+			}
+		}
+
 		return checks;
 	}
 
@@ -1253,14 +1312,7 @@ export class PluginManager {
 	 */
 	async #reconcileVersionDrift(name: string, expected: string): Promise<boolean> {
 		const packageJsonBefore = await Bun.file(getPluginsPackageJson()).text();
-		const bunLockPath = path.join(getPluginsDir(), "bun.lock");
-		let bunLockBefore: string | null;
-		try {
-			bunLockBefore = await Bun.file(bunLockPath).text();
-		} catch (err) {
-			if (!isEnoent(err)) throw err;
-			bunLockBefore = null;
-		}
+		const bunLockBefore = await readPluginsBunLock();
 		const snapshot = await this.#snapshotInstalledPackage(name);
 		let fixed = false;
 		try {

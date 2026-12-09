@@ -4,18 +4,24 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import {
+	acquireBrowser,
+	type BrowserHandle,
+	holdBrowser,
+	releaseBrowser,
+} from "@oh-my-pi/pi-coding-agent/tools/browser/registry";
 import { decodePng } from "@oh-my-pi/pi-coding-agent/tools/browser/screenshot";
 import { releaseAllTabs } from "@oh-my-pi/pi-coding-agent/tools/browser/tab-supervisor";
 import { renderPdfPageScreenshot } from "@oh-my-pi/pi-coding-agent/tools/read-pdf";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
 import { chromiumAvailable } from "./chromium-probe";
+import { toolSession } from "../helpers/ucodingagen7";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 // Before the fix each page came back blank about half the time, so eight
 // pages fail it on nearly every run.
 const PAGE_COUNT = 8;
-// Each render has its own 30 s deadline; they take about 3 s.
+// Each render has its own 30 s deadline; on a running browser they take about 1 s.
 const TEST_TIMEOUT_MS = PAGE_COUNT * 30_000;
 const IMAGE_SIZE = 1600;
 
@@ -83,6 +89,11 @@ function imageOnlyPdf(): Buffer {
 	return Buffer.concat(parts);
 }
 
+/** The renderer's own deadline, as opposed to a blank frame or a launch error. */
+function isPdfRenderTimeout(error: unknown): boolean {
+	return error instanceof Error && error.message.startsWith("Timed out rendering PDF page ");
+}
+
 /** Near-white (page) and near-black (square) pixel counts of a screenshot. */
 async function countPagePixels(file: string): Promise<{ light: number; dark: number }> {
 	const png = await new Bun.Image(await fs.readFile(file)).png().bytes();
@@ -100,6 +111,7 @@ async function countPagePixels(file: string): Promise<{ light: number; dark: num
 
 describe.skipIf(!CHROMIUM_AVAILABLE)("PDF page screenshots in Chromium", () => {
 	let testDir: string;
+	let browser: BrowserHandle | undefined;
 
 	beforeEach(async () => {
 		testDir = await fs.mkdtemp(path.join(os.tmpdir(), "read-pdf-chromium-"));
@@ -108,6 +120,8 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("PDF page screenshots in Chromium", () => {
 	afterEach(async () => {
 		// Close the viewer before deleting the PDF it holds open.
 		await releaseAllTabs({ kill: true });
+		if (browser) await releaseBrowser(browser, { kill: true });
+		browser = undefined;
 		await removeWithRetries(testDir);
 	});
 
@@ -116,15 +130,18 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("PDF page screenshots in Chromium", () => {
 		async () => {
 			const pdfPath = path.join(testDir, "scan.pdf");
 			await fs.writeFile(pdfPath, imageOnlyPdf());
-			const session = {
-				cwd: testDir,
-				hasUI: false,
-				getSessionFile: () => null,
+			const session = toolSession(testDir, {
 				getSessionSpawns: () => "*",
 				settings: Settings.isolated({ "browser.headless": true, "browser.cmux": false, "browser.tern": false }),
-			} as ToolSession;
+			});
+			// Production renders on the long-lived project-shared Chromium; under `bun test` the
+			// registry launches a process-local one instead and closes it once its last tab goes.
+			// Hold it so each render opens its own tab on a running browser, as in production,
+			// rather than launching and closing a Chromium per page.
+			browser = await acquireBrowser({ kind: "headless", headless: true }, { cwd: testDir });
+			holdBrowser(browser);
 
-			for (let page = 1; page <= PAGE_COUNT; page++) {
+			const paintPage = async (page: number) => {
 				const screenshot = await renderPdfPageScreenshot(session, pdfPath, page);
 				const { light, dark } = await countPagePixels(screenshot.dest).finally(() =>
 					fs.rm(screenshot.dest, { force: true }),
@@ -136,17 +153,36 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("PDF page screenshots in Chromium", () => {
 				const area = screenshot.width * screenshot.height;
 				const painted = light + dark > area / 10;
 				const squareShare = painted ? dark / (light + dark) : 0;
-				expect({
+				return {
 					page,
 					painted,
 					rightPage: Math.abs(squareShare - squareFraction(page) ** 2) < 0.015,
 					fillsShot: (light + dark) / area > 0.6,
-				}).toEqual({
-					page,
-					painted: true,
-					rightPage: true,
-					fillsShot: true,
-				});
+				};
+			};
+
+			// Two independent tabs overlap viewer startup without launching all eight at once on busy CI hosts.
+			// A starved runner can miss one page's 30s paint budget; retry that page once the overlap has settled.
+			for (let firstPage = 1; firstPage <= PAGE_COUNT; firstPage += 2) {
+				const pages = Array.from(
+					{ length: Math.min(2, PAGE_COUNT - firstPage + 1) },
+					(_, index) => firstPage + index,
+				);
+				const results = await Promise.allSettled(pages.map(page => paintPage(page)));
+				for (let index = 0; index < pages.length; index++) {
+					const page = pages[index]!;
+					const result = results[index]!;
+					let value;
+					if (result.status === "fulfilled") value = result.value;
+					else if (isPdfRenderTimeout(result.reason)) value = await paintPage(page);
+					else throw result.reason;
+					expect(value).toEqual({
+						page,
+						painted: true,
+						rightPage: true,
+						fillsShot: true,
+					});
+				}
 			}
 		},
 		TEST_TIMEOUT_MS,

@@ -4,12 +4,18 @@
  * Primary provider for OMP native configs. Supports all capabilities.
  */
 import * as path from "node:path";
-import { getAgentDir, logger, normalizePathForComparison, parseFrontmatter, tryParseJson } from "@oh-my-pi/pi-utils";
+import {
+	CONFIG_DIR_CANDIDATES,
+	getAgentDir,
+	logger,
+	normalizePathForComparison,
+	parseFrontmatter,
+	tryParseJson,
+} from "@oh-my-pi/pi-utils";
 import { YAML } from "bun";
 import { getManagedSkillsDir, MANAGED_SKILLS_PROVIDER_ID } from "../autolearn/managed-skills";
 import { registerProvider } from "../capability";
 import { type ContextFile, contextFileCapability } from "../capability/context-file";
-import { type Extension, type ExtensionManifest, extensionCapability } from "../capability/extension";
 import { type ExtensionModule, extensionModuleCapability } from "../capability/extension-module";
 import { readDirEntries, readFile } from "../capability/fs";
 import { type Hook, hookCapability } from "../capability/hook";
@@ -27,6 +33,8 @@ import { expandTilde } from "../tools/path-utils";
 import {
 	discoverRuleFromMarkdown,
 	createSourceMeta,
+	CUSTOM_TOOL_EXTENSIONS,
+	customToolFromFile,
 	discoverExtensionModulePaths,
 	expandEnvVarsDeep,
 	getExtensionNameFromPath,
@@ -34,14 +42,16 @@ import {
 	isForeignUserConfigRoot,
 	isUserConfigRoot,
 	loadFilesFromDir,
+	mergeLoadResults,
+	parseMcpPlatforms,
 	parseRequestIdFormat,
 	SOURCE_PATHS,
 	scanSkillsFromDir,
 } from "./helpers";
 
 const PROVIDER_ID = "native";
-const DISPLAY_NAME = "OMP";
-const DESCRIPTION = "Native OMP configuration from ~/.omp and .omp/";
+const DISPLAY_NAME = "Pie";
+const DESCRIPTION = "Native Pie configuration from ~/.pie and .pie/ (existing ~/.omp and .omp/ still load)";
 const PRIORITY = 100;
 
 const PATHS = SOURCE_PATHS.native;
@@ -58,13 +68,22 @@ async function ifNonEmptyDir(...seg: string[]): Promise<string | null> {
 	return null;
 }
 
+/** First non-empty project config dir under `parent`: `.pie`, then `.omp`, then `.pi`. */
+async function firstNonEmptyProjectConfigDir(parent: string): Promise<string | null> {
+	for (const name of CONFIG_DIR_CANDIDATES) {
+		const found = await ifNonEmptyDir(parent, name);
+		if (found) return found;
+	}
+	return null;
+}
+
 async function getConfigDirs(ctx: LoadContext): Promise<Array<{ dir: string; level: "user" | "project" }>> {
 	const result: Array<{ dir: string; level: "user" | "project" }> = [];
 
 	const projectDir =
 		normalizePathForComparison(ctx.cwd) === normalizePathForComparison(ctx.home)
 			? null
-			: await ifNonEmptyDir(ctx.cwd, PATHS.projectDir);
+			: await firstNonEmptyProjectConfigDir(ctx.cwd);
 	if (projectDir) result.push({ dir: projectDir, level: "project" });
 	// Native user config is profile-scoped: getAgentDir() points at the active
 	// profile's agent dir (~/.omp/profiles/<name>/agent), like sessions and MCP.
@@ -115,7 +134,7 @@ export async function* getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<
  */
 async function findNearestProjectConfigDir(ctx: LoadContext): Promise<{ dir: string; depth: number } | null> {
 	for await (const ancestor of getProjectAncestorDirs(ctx)) {
-		const configDir = await ifNonEmptyDir(ancestor.dir, PATHS.projectDir);
+		const configDir = await firstNonEmptyProjectConfigDir(ancestor.dir);
 		if (configDir) return { dir: configDir, depth: ancestor.depth };
 	}
 	return null;
@@ -193,12 +212,20 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 				);
 			}
 
+			const platforms = parseMcpPlatforms(serverConfig.platforms);
+			if (platforms === undefined && serverConfig.platforms != null) {
+				logger.warn(
+					`MCP server "${serverName}": invalid platforms ${JSON.stringify(serverConfig.platforms)}, ignoring`,
+				);
+			}
+
 			result.push({
 				name: serverName,
 				enabled,
 				timeout,
 				requestIdFormat,
 				instructions,
+				platforms,
 				command: serverConfig.command as string | undefined,
 				args: serverConfig.args as string[] | undefined,
 				env: serverConfig.env as Record<string, string> | undefined,
@@ -234,9 +261,14 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	// User scope tracks the active profile via getAgentDir() (not ctx.home), so it
 	// stays in sync with getMCPConfigPath("user") and the /mcp config writer.
 	const userAgentDir = getAgentDir();
+	const projectConfig = await firstNonEmptyProjectConfigDir(ctx.cwd);
 	const paths = [
-		{ path: path.join(ctx.cwd, PATHS.projectDir, "mcp.json"), level: "project" as const },
-		{ path: path.join(ctx.cwd, PATHS.projectDir, ".mcp.json"), level: "project" as const },
+		...(projectConfig
+			? [
+					{ path: path.join(projectConfig, "mcp.json"), level: "project" as const },
+					{ path: path.join(projectConfig, ".mcp.json"), level: "project" as const },
+				]
+			: []),
 		{ path: path.join(userAgentDir, "mcp.json"), level: "user" as const },
 		{ path: path.join(userAgentDir, ".mcp.json"), level: "user" as const },
 	];
@@ -311,9 +343,11 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	// the user config root, never a project (see findNearestProjectConfigDir).
 	const projectScans: Promise<LoadResult<Skill>>[] = [];
 	for await (const { dir } of getProjectAncestorDirs(ctx)) {
+		const configDir = await firstNonEmptyProjectConfigDir(dir);
+		if (!configDir) continue;
 		projectScans.push(
 			scanSkillsFromDir(ctx, {
-				dir: path.join(dir, PATHS.projectDir, "skills"),
+				dir: path.join(configDir, "skills"),
 				providerId: PROVIDER_ID,
 				level: "project",
 				requireDescription: true,
@@ -330,10 +364,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	});
 
 	const results = await Promise.all([...projectScans, userScan]);
-	return {
-		items: results.flatMap(r => r.items),
-		warnings: results.flatMap(r => r.warnings ?? []),
-	};
+	return mergeLoadResults(results);
 }
 
 // Managed skills (auto-learn) are a SEPARATE provider at the lowest skill
@@ -599,73 +630,6 @@ registerProvider<ExtensionModule>(extensionModuleCapability.id, {
 	load: loadExtensionModules,
 });
 
-// Extensions
-async function loadExtensions(ctx: LoadContext): Promise<LoadResult<Extension>> {
-	const items: Extension[] = [];
-	const warnings: string[] = [];
-
-	const configDirs = await getConfigDirs(ctx);
-	const entriesResults = await Promise.all(configDirs.map(({ dir }) => readDirEntries(path.join(dir, "extensions"))));
-
-	const manifestCandidates: Array<{
-		extDir: string;
-		manifestPath: string;
-		entryName: string;
-		level: "user" | "project";
-	}> = [];
-
-	for (let i = 0; i < configDirs.length; i++) {
-		const { dir, level } = configDirs[i];
-		const entries = entriesResults[i];
-		const extensionsDir = path.join(dir, "extensions");
-
-		for (const entry of entries) {
-			if (entry.name.startsWith(".")) continue;
-			if (!entry.isDirectory()) continue;
-
-			const extDir = path.join(extensionsDir, entry.name);
-			manifestCandidates.push({
-				extDir,
-				manifestPath: path.join(extDir, "gemini-extension.json"),
-				entryName: entry.name,
-				level,
-			});
-		}
-	}
-
-	const manifestContents = await Promise.all(manifestCandidates.map(({ manifestPath }) => readFile(manifestPath)));
-
-	for (let i = 0; i < manifestCandidates.length; i++) {
-		const content = manifestContents[i];
-		if (!content) continue;
-
-		const { extDir, manifestPath, entryName, level } = manifestCandidates[i];
-		const manifest = tryParseJson<ExtensionManifest>(content);
-		if (!manifest) {
-			warnings.push(`Failed to parse ${manifestPath}`);
-			continue;
-		}
-
-		items.push({
-			name: manifest.name || entryName,
-			path: extDir,
-			manifest,
-			level,
-			_source: createSourceMeta(PROVIDER_ID, manifestPath, level),
-		});
-	}
-
-	return { items, warnings };
-}
-
-registerProvider<Extension>(extensionCapability.id, {
-	id: PROVIDER_ID,
-	displayName: DISPLAY_NAME,
-	description: DESCRIPTION,
-	priority: PRIORITY,
-	load: loadExtensions,
-});
-
 // Instructions
 async function loadInstructions(ctx: LoadContext): Promise<LoadResult<Instruction>> {
 	const items: Instruction[] = [];
@@ -787,54 +751,16 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 
 		fileLoadPromises.push(
 			loadFilesFromDir<CustomTool>(ctx, toolsDir, PROVIDER_ID, level, {
-				extensions: ["json", "md", "ts", "js", "sh", "bash", "py"],
-				transform: (name, content, path, source) => {
-					if (name.endsWith(".json")) {
-						const data = tryParseJson<{ name?: string; description?: string }>(content);
-						const toolName = data?.name || name.replace(/\.json$/, "");
-						const description =
-							typeof data?.description === "string" && data.description.trim()
-								? data.description
-								: `${toolName} custom tool`;
-						return {
-							name: toolName,
-							path,
-							description,
-							level,
-							_source: source,
-						};
-					}
-					if (name.endsWith(".md")) {
-						const { frontmatter } = parseFrontmatter(content, { source: path });
-						const toolName = (frontmatter.name as string) || name.replace(/\.md$/, "");
-						const description =
-							typeof frontmatter.description === "string" && frontmatter.description.trim()
-								? String(frontmatter.description)
-								: `${toolName} custom tool`;
-						return {
-							name: toolName,
-							path,
-							description,
-							level,
-							_source: source,
-						};
-					}
-					// Executable tool files (.ts, .js, .sh, .bash, .py)
-					const toolName = name.replace(/\.(ts|js|sh|bash|py)$/, "");
-					return {
-						name: toolName,
-						path,
-						description: `${toolName} custom tool`,
-						level,
-						_source: source,
-					};
-				},
+				extensions: CUSTOM_TOOL_EXTENSIONS,
+				transform: (name, content, filePath, source) => customToolFromFile(name, content, filePath, source, level),
 			}),
 		);
 
 		for (const entry of toolEntries) {
 			if (entry.name.startsWith(".")) continue;
-			if (!entry.isDirectory()) continue;
+			// A linked shared tool package reports as a link, not a directory; the index.ts
+			// probe below narrows it back to a real directory.
+			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 
 			subDirCandidates.push({
 				indexPath: path.join(toolsDir, entry.name, "index.ts"),

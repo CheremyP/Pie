@@ -1,10 +1,10 @@
 import { type } from "@oh-my-pi/omptype";
 import type { AgentToolResult, ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
 import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
-import type { ExtensionAskDialogResult } from "@oh-my-pi/pi-tui/overlays/ask-dialog";
-import { ToolError } from "@oh-my-pi/pi-tui/tools/tool-errors";
+import type { ExtensionAskDialogResult } from "../modes/view-model/overlays/ask-dialog";
+import { ToolError } from "../tools/tool-errors";
 import { untilAborted } from "@oh-my-pi/pi-utils";
-import type { EvalPreludeContext, EvalPreludeDefinition } from "../eval/preludes";
+import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../eval/preludes";
 import { cfgRatchetEnabled } from "../tools/settings";
 import ratchetDocumentation from "../prompts/tools/ratchet.md" with { type: "text" };
 import type { ToolSession } from "../tools";
@@ -81,7 +81,7 @@ const paramsSchema = type({
 
 type RatchetParams = typeof paramsSchema.infer;
 
-/** Read-only actions never mutate flow state; everything else writes `.omp/ratchet/<flow>/`. */
+/** Read-only actions never mutate flow state; everything else writes `.pie/ratchet/<flow>/`. */
 export function ratchetApproval(args: unknown): ToolApprovalDecision {
 	if (args === null || typeof args !== "object" || !("action" in args)) return "write";
 	return args.action === "status" || args.action === "check" || args.action === "train" ? "read" : "write";
@@ -276,7 +276,7 @@ async function invokeRatchet(
 }
 
 /** Create the ratchet eval prelude; `/ratchet` enables it for the session via `ratchet.enabled`. */
-export function createRatchetPrelude(session: ToolSession): EvalPreludeDefinition {
+export function createRatchetPrelude(session: ToolSession): HostEvalPreludeDefinition {
 	const lookup = catalogPriceLookup(session);
 	return {
 		name: "ratchet",

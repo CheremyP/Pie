@@ -65,7 +65,7 @@ export function loadBundledCommands(): WorkflowCommand[] {
 /**
  * Discover all available commands.
  *
- * Precedence (highest wins): .omp > .pi > .claude (project before user), then bundled
+ * Precedence (highest wins): .pie > .omp > .pi > .claude (project before user), then bundled
  */
 export async function discoverCommands(cwd: string): Promise<WorkflowCommand[]> {
 	const resolvedCwd = path.resolve(cwd);
@@ -122,11 +122,4 @@ export function getCommand(commands: WorkflowCommand[], name: string): WorkflowC
 export function expandCommand(command: WorkflowCommand, input: string): string {
 	// Function replacement so `$`-patterns in user input ($$, $&, ...) stay literal.
 	return command.instructions.replace(/\$@/g, () => input);
-}
-
-/**
- * Clear the bundled commands cache (for testing).
- */
-export function clearBundledCommandsCache(): void {
-	bundledCommandsCache = null;
 }

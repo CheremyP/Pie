@@ -5,16 +5,18 @@
  * completeness and held-out leakage checks, and the round decision — so the
  * kernel facade only forwards arguments.
  *
- * On-disk layout (`.omp/ratchet/<flow>/`) follows the claude-api skill's eval
+ * On-disk layout (`.pie/ratchet/<flow>/`, or an existing `.omp/ratchet/<flow>/`) follows the claude-api skill's eval
  * layout so its report builders can read it: `_state.json`, `baseline/`,
  * `v<N>/` each holding `results.jsonl`, optional `errors.jsonl`, and
  * `traces/<id>_rep<k>.json` (train cases only).
  */
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
 import type { ModelCost, Usage } from "@oh-my-pi/pi-catalog/types";
-import { isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+import { isEnoent, isRecord, pathExists } from "@oh-my-pi/pi-utils";
+import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
 
 export const RATCHET_ROOT = path.join(".omp", "ratchet");
 export const RATCHET_STAGES = ["inputs", "grader", "plan"] as const;
@@ -145,7 +147,12 @@ export function flowDir(cwd: string, flow: string): string {
 	if (!FLOW_NAME.test(flow)) {
 		throw new RatchetError(`Invalid flow name ${JSON.stringify(flow)}: use lowercase letters, digits, "-" or "_"`);
 	}
-	return path.join(cwd, RATCHET_ROOT, flow);
+	const preferred = path.join(cwd, ".pie", "ratchet", flow);
+	const legacy = path.join(cwd, RATCHET_ROOT, flow);
+	if (legacy !== preferred && fsSync.existsSync(legacy) && !fsSync.existsSync(path.dirname(preferred))) {
+		return legacy;
+	}
+	return preferred;
 }
 
 function toPosix(value: string): string {
@@ -160,16 +167,6 @@ function normalizeRepoPath(cwd: string, value: string): string {
 		throw new RatchetError(`Path must be inside the workspace: ${value}`);
 	}
 	return toPosix(relative);
-}
-
-async function pathExists(absolute: string): Promise<boolean> {
-	try {
-		await fs.stat(absolute);
-		return true;
-	} catch (err) {
-		if (isEnoent(err)) return false;
-		throw err;
-	}
 }
 
 export async function loadState(cwd: string, flow: string): Promise<RatchetState | undefined> {
@@ -291,18 +288,6 @@ export function applyPlan(state: RatchetState, options: PlanOptions): void {
 	}
 	if (options.command !== undefined) state.command = options.command;
 	if (options.prices) state.prices = { ...state.prices, ...options.prices };
-}
-
-/** Seeded PRNG (mulberry32) so a recorded seed reproduces the split. */
-function seededRandom(seed: number): () => number {
-	let value = seed >>> 0;
-	return () => {
-		value = (value + 0x6d2b79f5) >>> 0;
-		let t = value;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
 }
 
 /** Random train/test split stratified by primary tag; frozen once a baseline exists. */

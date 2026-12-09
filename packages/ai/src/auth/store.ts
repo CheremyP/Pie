@@ -120,6 +120,8 @@ export interface CredentialBlockStore {
 
 /** Durable fencing for a single OAuth refresh owner. */
 export interface CredentialRefreshLeaseStore {
+	/** Mixed stores can limit durable leases to rows they refresh locally. */
+	supportsCredentialRefreshLease?(credentialId: number): boolean;
 	tryAcquireCredentialRefreshLease(credentialId: number, owner: string, expiresAtMs: number): boolean;
 	getCredentialRefreshLeaseExpiresAt(credentialId: number): number | undefined;
 	releaseCredentialRefreshLease(credentialId: number, owner: string): void;
@@ -205,7 +207,7 @@ export interface CredentialUpstream {
 	 *
 	 * `signal` propagates the agent's cancel down to the broker fetch.
 	 */
-	fetchUsageReports(signal?: AbortSignal): Promise<UsageReport[] | null>;
+	fetchUsageReports(signal?: AbortSignal, provider?: Provider): Promise<UsageReport[] | null>;
 	/**
 	 * Optional store-supplied per-credential usage report lookup. When present,
 	 * `AuthStorage` consults this before its own per-credential upstream fetch
@@ -253,14 +255,16 @@ export interface AuthCredentialStore
 		Partial<UsageLedgerStore>,
 		Partial<CredentialUpstream> {}
 
-/** Narrow stores that implement the complete durable refresh-lease concern. */
+/** Narrow stores that can durably lease the specified credential. */
 export function hasRefreshLeases(
 	store: AuthCredentialStore,
+	credentialId: number,
 ): store is AuthCredentialStore & CredentialRefreshLeaseStore {
 	return (
 		typeof store.tryAcquireCredentialRefreshLease === "function" &&
 		typeof store.getCredentialRefreshLeaseExpiresAt === "function" &&
 		typeof store.releaseCredentialRefreshLease === "function" &&
-		typeof store.renewCredentialRefreshLease === "function"
+		typeof store.renewCredentialRefreshLease === "function" &&
+		(store.supportsCredentialRefreshLease?.(credentialId) ?? true)
 	);
 }

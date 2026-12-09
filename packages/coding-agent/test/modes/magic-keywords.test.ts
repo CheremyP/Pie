@@ -49,7 +49,20 @@ describe("orchestrate notice", () => {
 });
 
 describe("workflow notice", () => {
-	const base = { taskBatch: true, scoutAvailable: true, evalTools: true, py: true, js: true, freshAgents: false };
+	const base = {
+		tools: ["task", "eval"],
+		scoutAvailable: true,
+		evalTools: true,
+		py: true,
+		js: true,
+		freshAgents: false,
+		perCallModel: false,
+	};
+
+	it("points multi-phase tracking at todo only when the session has that tool", () => {
+		expect(renderWorkflowNotice({ ...base, tools: [...base.tools, "todo"] })).toContain("`todo`");
+		expect(renderWorkflowNotice(base)).not.toContain("todo");
+	});
 
 	it("defaults to workpools and hides eval-defined tools when disabled", () => {
 		const enabled = renderWorkflowNotice(base);
@@ -92,5 +105,19 @@ describe("workflow notice", () => {
 		expect(both).toContain("JS: `await workpool(");
 		expect(both).toContain("raise_errors");
 		expect(both).toContain("raiseErrors");
+	});
+
+	it("lists the per-call model option only when task.perCallModel admits it for eval", () => {
+		const off = renderWorkflowNotice(base);
+		const on = renderWorkflowNotice({ ...base, perCallModel: true });
+
+		// agent() and workpool(), in both the Python and JS spellings.
+		for (const [text, count] of [
+			[off, 0],
+			[on, 2],
+		] as const) {
+			expect(text.match(/model=None[,)]/g) ?? []).toHaveLength(count);
+			expect(text.match(/, model(, freshAgents)? \}\)/g) ?? []).toHaveLength(count);
+		}
 	});
 });

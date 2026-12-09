@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { benchSettingsYaml } from "../bench-settings";
 import type { AgentBinaries, AgentConfig, GatewayConfig, GuestArch } from "./types";
 import type { TrialVm } from "./vmon";
 
@@ -59,7 +60,7 @@ export async function prepareAgentBinaries(opts: {
 	const arches = [...new Set(opts.arches)];
 	const cached: Partial<Record<GuestArch, string>> = {};
 	for (const arch of arches) {
-		cached[arch] = path.join(opts.cacheDir, `omp-linux-${arch}-${manifest.version}`);
+		cached[arch] = path.join(opts.cacheDir, `pie-linux-${arch}-${manifest.version}`);
 	}
 	const missing: GuestArch[] = [];
 	for (const arch of arches) {
@@ -72,7 +73,7 @@ export async function prepareAgentBinaries(opts: {
 		const targets = missing.map(arch => `linux-${arch}`).join(",");
 		await run(["bun", "scripts/ci-release-build-binaries.ts", "--targets", targets], REPO_ROOT);
 		for (const arch of missing) {
-			const source = path.join(CODING_AGENT_DIR, "binaries", `omp-linux-${arch}`);
+			const source = path.join(CODING_AGENT_DIR, "binaries", `pie-linux-${arch}`);
 			const destination = cached[arch]!;
 			if (!(await Bun.file(source).exists())) throw new Error(`Binary build did not produce ${source}`);
 			await Bun.write(destination, Bun.file(source));
@@ -95,9 +96,9 @@ export async function installAgent(
 	const binary = binaries[vm.arch];
 	if (!binary) throw new Error(`No omp binary available for guest architecture ${vm.arch}`);
 
-	const entrypoint = "/opt/omp/omp";
-	const mkdir = await vm.exec("mkdir -p /opt/omp");
-	if (mkdir.exitCode !== 0) throw new Error(`Could not create /opt/omp: ${mkdir.stderr.trim()}`);
+	const entrypoint = "/opt/pie/pie";
+	const mkdir = await vm.exec("mkdir -p /opt/pie");
+	if (mkdir.exitCode !== 0) throw new Error(`Could not create /opt/pie: ${mkdir.stderr.trim()}`);
 	await vm.copyTo(binary, entrypoint);
 	const chmod = await vm.exec(`chmod 755 ${shellQuote(entrypoint)}`);
 	if (chmod.exitCode !== 0) throw new Error(`Could not make omp executable: ${chmod.stderr.trim()}`);
@@ -124,9 +125,9 @@ web_search:
   enabled: false
 find:
   enabled: ${agent.tools.includes("find")}
-`;
+${benchSettingsYaml()}`;
 	const writeConfig = await vm.exec(
-		`mkdir -p "$HOME/.omp/agent"\ncat > "$HOME/.omp/agent/models.yml" <<'OMP_MODELS_EOF'\n${modelsYaml}OMP_MODELS_EOF\ncat > "$HOME/.omp/agent/config.yml" <<'OMP_CONFIG_EOF'\n${configYaml}OMP_CONFIG_EOF`,
+		`mkdir -p "$HOME/.pie/agent"\ncat > "$HOME/.pie/agent/models.yml" <<'OMP_MODELS_EOF'\n${modelsYaml}OMP_MODELS_EOF\ncat > "$HOME/.pie/agent/config.yml" <<'OMP_CONFIG_EOF'\n${configYaml}OMP_CONFIG_EOF`,
 	);
 	if (writeConfig.exitCode !== 0) throw new Error(`Could not install omp configuration: ${writeConfig.stderr.trim()}`);
 	return entrypoint;

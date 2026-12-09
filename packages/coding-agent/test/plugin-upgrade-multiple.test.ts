@@ -1,26 +1,14 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
+import Plugin from "@oh-my-pi/pi-coding-agent/commands/plugin";
+import * as piUtils from "@oh-my-pi/pi-utils";
+import type { CliConfig } from "@oh-my-pi/pi-utils/cli";
 
-const cliEntry = path.join(import.meta.dir, "..", "src", "cli.ts");
+const CLI_CONFIG: CliConfig = { bin: "omp", version: "0.0.0-test", commands: new Map() };
+
 const plugins = ["a", "b", "c"];
-let root: string | undefined;
-
-async function run(
-	command: string[],
-	cwd: string,
-	env: Record<string, string | undefined> = process.env,
-): Promise<string> {
-	const proc = Bun.spawn(command, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-	const [code, stdout, stderr] = await Promise.all([
-		proc.exited,
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-	]);
-	if (code !== 0) throw new Error(`${command.join(" ")} exited ${code}: ${stderr}`);
-	return stdout;
-}
+const ids = plugins.map(name => `${name}@m`);
 
 async function writeMarketplace(marketplace: string, version: string): Promise<void> {
 	for (const name of plugins) {
@@ -36,53 +24,53 @@ async function writeMarketplace(marketplace: string, version: string): Promise<v
 			plugins: plugins.map(name => ({ name, source: `./plugins/${name}`, version })),
 		}),
 	);
-	await run(["git", "add", "-A"], marketplace);
-	await run(["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-m", version], marketplace);
 }
 
-afterEach(async () => {
-	if (root) await fs.rm(root, { recursive: true, force: true });
-});
+afterEach(() => vi.restoreAllMocks());
 
-test("plugin upgrade applies every explicit target instead of silently skipping later IDs", async () => {
-	const testRoot = await fs.mkdtemp(path.join(os.tmpdir(), "omp-plugin-upgrade-"));
-	root = testRoot;
-	const marketplace = path.join(testRoot, "marketplace");
-	await fs.mkdir(marketplace);
-	await run(["git", "init", "-q", "-b", "main"], marketplace);
+test("plugin upgrade applies every explicit target (#16829)", async () => {
+	using dir = piUtils.TempDir.createSync("omp-plugin-upgrade-");
+	const project = dir.join("project");
+	const stdout: string[] = [];
+	const stderr: string[] = [];
+	vi.spyOn(piUtils, "getPluginsDir").mockReturnValue(dir.join("plugins"));
+	vi.spyOn(piUtils, "getPluginsNodeModules").mockReturnValue(dir.join("plugins", "node_modules"));
+	vi.spyOn(piUtils, "getPluginsPackageJson").mockReturnValue(dir.join("plugins", "package.json"));
+	vi.spyOn(piUtils, "getPluginsLockfile").mockReturnValue(dir.join("plugins", "omp-plugins.lock.json"));
+	vi.spyOn(piUtils, "getMarketplacesRegistryPath").mockReturnValue(dir.join("marketplaces.json"));
+	vi.spyOn(piUtils, "getProjectDir").mockReturnValue(project);
+	vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => void stdout.push(args.map(String).join(" ")));
+	vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void stderr.push(args.map(String).join(" ")));
+	vi.spyOn(process, "exit").mockImplementation(code => {
+		throw new Error(`process.exit(${code})`);
+	});
+
+	async function omp(...args: string[]): Promise<string> {
+		stdout.length = 0;
+		stderr.length = 0;
+		try {
+			await new Plugin(args, CLI_CONFIG).run();
+		} catch (error) {
+			throw new Error(`omp plugin ${args.join(" ")}: ${stderr.join(" ")}`, { cause: error });
+		}
+		return stdout.join(" ");
+	}
+
+	const marketplace = dir.join("marketplace");
+	await fs.mkdir(project);
 	await writeMarketplace(marketplace, "1.0.0");
 
-	const env = {
-		...process.env,
-		HOME: path.join(testRoot, "home"),
-		USERPROFILE: path.join(testRoot, "home"),
-		XDG_CONFIG_HOME: path.join(testRoot, "config"),
-		XDG_DATA_HOME: path.join(testRoot, "data"),
-		XDG_STATE_HOME: path.join(testRoot, "state"),
-		XDG_CACHE_HOME: path.join(testRoot, "cache"),
-		XDG_RUNTIME_DIR: path.join(testRoot, "runtime"),
-		GIT_CONFIG_NOSYSTEM: "1",
-		GIT_CONFIG_GLOBAL: path.join(testRoot, "no-git-config"),
-		GIT_TERMINAL_PROMPT: "0",
-		NO_COLOR: "1",
-		TERM: "dumb",
-	};
-	const omp = (...args: string[]) => run([process.execPath, cliEntry, "plugin", ...args], testRoot, env);
 	await omp("marketplace", "add", marketplace);
-	for (const name of plugins) await omp("install", `${name}@m`);
+	for (const id of ids) await omp("install", id);
 
 	await writeMarketplace(marketplace, "1.0.1");
 	await omp("marketplace", "update", "m");
-	await omp("upgrade", "a@m", "b@m", "c@m");
+	await omp("upgrade", ...ids);
 
 	const installed = JSON.parse(await omp("list", "--json"));
 	expect(
 		installed.marketplace
 			.map((item: { id: string; entries: { version: string }[] }) => [item.id, item.entries[0]?.version])
 			.sort(),
-	).toEqual([
-		["a@m", "1.0.1"],
-		["b@m", "1.0.1"],
-		["c@m", "1.0.1"],
-	]);
-}, 30_000);
+	).toEqual(ids.map(id => [id, "1.0.1"]));
+});

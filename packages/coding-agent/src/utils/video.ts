@@ -9,7 +9,7 @@
  */
 import * as path from "node:path";
 import { rasterizeSvg } from "@oh-my-pi/pi-natives";
-import { isVideoPath } from "@oh-my-pi/pi-tui/prompt/video";
+import { isVideoPath } from "./video-preview";
 import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
 import { TempDir } from "@oh-my-pi/pi-utils/temp";
 import { $which } from "@oh-my-pi/pi-utils/which";
@@ -147,9 +147,19 @@ async function framePassthroughFlag(): Promise<string[]> {
 	return ["-fps_mode", "passthrough"];
 }
 
+/**
+ * Package-manager bin dirs a GUI-launched or service process often lacks on PATH: Homebrew on macOS (Apple
+ * Silicon, Intel) and WinGet's links dir on Windows.
+ */
+function mediaBinaryFallbackPath(): string {
+	const dirs = ["/opt/homebrew/bin", "/usr/local/bin"];
+	if (process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links"));
+	return dirs.join(path.delimiter);
+}
+
 /** Resolve a system media binary or throw a user-facing install hint. */
 export function requireMediaBinary(name: "ffmpeg" | "ffprobe"): string {
-	const found = $which(name);
+	const found = $which(name) ?? $which(name, { PATH: mediaBinaryFallbackPath() });
 	if (!found) {
 		throw new VideoError(
 			`Video operations require ${name}, which was not found on PATH. Install it (e.g. \`brew install ffmpeg\`) and retry.`,
@@ -205,24 +215,7 @@ export async function probeVideo(absolutePath: string, signal?: AbortSignal): Pr
 		],
 		{ stdout: "pipe", stderr: "pipe" },
 	);
-	const killOnAbort = () => {
-		child.kill();
-	};
-	signal?.addEventListener("abort", killOnAbort, { once: true });
-	let stdout: string;
-	let stderr: string;
-	let exitCode: number;
-	try {
-		[stdout, stderr, exitCode] = await untilAborted(
-			signal,
-			Promise.all([readStream(child.stdout), readStream(child.stderr), child.exited]),
-		);
-	} catch (error) {
-		if (signal?.aborted) throw new VideoError("Video operation aborted.");
-		throw error;
-	} finally {
-		signal?.removeEventListener("abort", killOnAbort);
-	}
+	const [stdout, stderr, exitCode] = await waitForMediaProcess(child, signal);
 	if (exitCode !== 0) {
 		throw new VideoError(
 			`Could not probe video '${path.basename(absolutePath)}': ${stderr.trim().slice(-300) || `ffprobe exited ${exitCode}`}`,
@@ -248,6 +241,33 @@ export async function probeVideo(absolutePath: string, signal?: AbortSignal): Pr
 	};
 }
 
+/** Collects a media tool's stdout, stderr and exit code, killing it when `signal` aborts (reported as a `VideoError`). */
+async function waitForMediaProcess(
+	child: {
+		readonly stdout: ReadableStream<Uint8Array> | null;
+		readonly stderr: ReadableStream<Uint8Array> | null;
+		readonly exited: Promise<number>;
+		kill(): void;
+	},
+	signal: AbortSignal | undefined,
+): Promise<[stdout: string, stderr: string, exitCode: number]> {
+	const killOnAbort = () => {
+		child.kill();
+	};
+	signal?.addEventListener("abort", killOnAbort, { once: true });
+	try {
+		return await untilAborted(
+			signal,
+			Promise.all([readStream(child.stdout), readStream(child.stderr), child.exited]),
+		);
+	} catch (error) {
+		if (signal?.aborted) throw new VideoError("Video operation aborted.");
+		throw error;
+	} finally {
+		signal?.removeEventListener("abort", killOnAbort);
+	}
+}
+
 async function readStream(stream: ReadableStream<Uint8Array> | null): Promise<string> {
 	if (!stream) return "";
 	const reader = stream.getReader();
@@ -260,21 +280,17 @@ async function readStream(stream: ReadableStream<Uint8Array> | null): Promise<st
 	return Buffer.concat(chunks).toString("utf-8");
 }
 
-/** Format seconds as `1h5m42s` (or `m:ss` below an hour) for details blocks. */
-export function formatVideoTimestamp(totalSeconds: number): string {
+/** Whole hours, minutes and seconds of a non-negative duration (negative clamps to zero). */
+function splitHms(totalSeconds: number): { hours: number; minutes: number; seconds: number } {
 	const floored = Math.max(0, Math.floor(totalSeconds));
 	const hours = Math.floor(floored / 3600);
 	const minutes = Math.floor((floored % 3600) / 60);
 	const seconds = floored % 60;
-	if (hours > 0) return `${hours}h${minutes}m${String(seconds).padStart(2, "0")}s`;
-	return `${minutes}:${String(seconds).padStart(2, "0")}`;
+	return { hours, minutes, seconds };
 }
 
 function formatDurationLong(totalSeconds: number): string {
-	const floored = Math.max(0, Math.floor(totalSeconds));
-	const hours = Math.floor(floored / 3600);
-	const minutes = Math.floor((floored % 3600) / 60);
-	const seconds = floored % 60;
+	const { hours, minutes, seconds } = splitHms(totalSeconds);
 	const parts: string[] = [];
 	if (hours > 0) parts.push(`${hours}h`);
 	if (minutes > 0 || hours > 0) parts.push(`${minutes}m`);
@@ -330,24 +346,38 @@ export async function runFfmpeg(args: string[], signal?: AbortSignal): Promise<v
 		stdout: "pipe",
 		stderr: "pipe",
 	});
-	const killOnAbort = () => {
-		child.kill();
-	};
-	signal?.addEventListener("abort", killOnAbort, { once: true });
-	let stderr: string;
-	let exitCode: number;
-	try {
-		[, stderr, exitCode] = await untilAborted(
-			signal,
-			Promise.all([readStream(child.stdout), readStream(child.stderr), child.exited]),
-		);
-	} catch (error) {
-		if (signal?.aborted) throw new VideoError("Video operation aborted.");
-		throw error;
-	} finally {
-		signal?.removeEventListener("abort", killOnAbort);
-	}
+	const [, stderr, exitCode] = await waitForMediaProcess(child, signal);
 	if (exitCode !== 0) throw new VideoError(`ffmpeg failed (exit ${exitCode}): ${stderr.trim().slice(-300)}`);
+}
+
+/** The thumbnails that materialized (non-empty files); throws `VideoError(emptyMessage)` when none did. */
+function materializedThumbs(thumbPaths: readonly string[], emptyMessage: string): string[] {
+	const available = thumbPaths.filter(thumb => Bun.file(thumb).size > 0);
+	if (available.length === 0) throw new VideoError(emptyMessage);
+	return available;
+}
+
+/** Tile `thumbs` into one frame at `output`; `tile` is the ffmpeg tile spec (`COLSxROWS[:options]`). */
+async function tileThumbs(
+	thumbs: readonly string[],
+	tile: string,
+	output: string,
+	signal?: AbortSignal,
+): Promise<void> {
+	// Tile lays out consecutive frames of one stream, so concat the stills
+	// first — without it only the first thumb fills the grid.
+	const concat = thumbs.map((_, i) => `[${i}:v]`).join("");
+	await runFfmpeg(
+		[
+			...thumbs.flatMap(thumb => ["-i", thumb]),
+			"-filter_complex",
+			`${concat}concat=n=${thumbs.length}:v=1:a=0,tile=${tile}`,
+			"-frames:v",
+			"1",
+			output,
+		],
+		signal,
+	);
 }
 
 /**
@@ -359,7 +389,7 @@ export async function extractVideoFramePng(
 	selector: VideoSelector,
 	signal?: AbortSignal,
 ): Promise<VideoPng> {
-	const tmp = await TempDir.create("@omp-video-frame-");
+	const tmp = await TempDir.create("omp-video-frame-");
 	try {
 		const out = tmp.join("frame.png");
 		if (selector.kind === "time") {
@@ -412,7 +442,7 @@ export async function decodeStillImageJpeg(
 			`ffmpeg ${release.major}.${release.minor} cannot decode tiled HEIF images such as camera photos; ffmpeg 8.1 or newer can.`,
 		);
 	}
-	const tmp = await TempDir.create("@omp-still-image-");
+	const tmp = await TempDir.create("omp-still-image-");
 	try {
 		const out = tmp.join("image.jpg");
 		let decodedBytes = 0;
@@ -458,7 +488,7 @@ export async function buildVideoContactSheetPng(
 	const thumbs = CONTACT_SHEET_THUMBS;
 	const cols = CONTACT_SHEET_COLS;
 	const rows = Math.ceil(thumbs / cols);
-	const tmp = await TempDir.create("@omp-video-sheet-");
+	const tmp = await TempDir.create("omp-video-sheet-");
 	try {
 		const duration = meta.durationSec;
 		const times: number[] =
@@ -489,24 +519,9 @@ export async function buildVideoContactSheetPng(
 				}),
 			),
 		);
-		const available = thumbPaths.filter(thumb => Bun.file(thumb).size > 0);
-		if (available.length === 0) throw new VideoError("Could not extract any preview frames from this video.");
+		const available = materializedThumbs(thumbPaths, "Could not extract any preview frames from this video.");
 		const sheet = tmp.join("sheet.png");
-		const inputs = available.flatMap(thumb => ["-i", thumb]);
-		// Tile lays out consecutive frames of one stream, so concat the stills
-		// first — without it only the first thumb fills the grid.
-		const concat = available.map((_, i) => `[${i}:v]`).join("");
-		await runFfmpeg(
-			[
-				...inputs,
-				"-filter_complex",
-				`${concat}concat=n=${available.length}:v=1:a=0,tile=${cols}x${rows}`,
-				"-frames:v",
-				"1",
-				sheet,
-			],
-			signal,
-		);
+		await tileThumbs(available, `${cols}x${rows}`, sheet, signal);
 		const bytes = await Bun.file(sheet)
 			.bytes()
 			.catch(() => null);
@@ -630,7 +645,7 @@ export async function buildChangedFrameContactSheetPng(
 	signal?: AbortSignal,
 ): Promise<ChangedFrameContactSheet> {
 	const maxTiles = Math.max(2, Math.min(12, Math.floor(options.maxTiles ?? 12)));
-	const tmp = await TempDir.create("@omp-video-change-sheet-");
+	const tmp = await TempDir.create("omp-video-change-sheet-");
 	try {
 		const raw = tmp.join("frames.gray");
 		await runFfmpeg(
@@ -690,23 +705,10 @@ export async function buildChangedFrameContactSheetPng(
 				}
 			}),
 		);
-		const available = thumbPaths.filter(thumb => Bun.file(thumb).size > 0);
-		if (available.length === 0) throw new VideoError("Could not extract contact-sheet frames from the recording.");
+		const available = materializedThumbs(thumbPaths, "Could not extract contact-sheet frames from the recording.");
 		const cols = Math.min(CONTACT_SHEET_COLS, available.length);
 		const rows = Math.ceil(available.length / cols);
-		const inputs = available.flatMap(thumb => ["-i", thumb]);
-		const concat = available.map((_, i) => `[${i}:v]`).join("");
-		await runFfmpeg(
-			[
-				...inputs,
-				"-filter_complex",
-				`${concat}concat=n=${available.length}:v=1:a=0,tile=${cols}x${rows}:padding=0:margin=0:color=black`,
-				"-frames:v",
-				"1",
-				options.outputPath,
-			],
-			signal,
-		);
+		await tileThumbs(available, `${cols}x${rows}:padding=0:margin=0:color=black`, options.outputPath, signal);
 		const bytes = await Bun.file(options.outputPath)
 			.bytes()
 			.catch(() => null);
