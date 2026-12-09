@@ -20,7 +20,7 @@ Run from `packages/coding-agent/` (or add `--cwd=packages/coding-agent`):
 | Lint only                      | `bun run lint`        |
 | Tests                          | `bun run test`        |
 | Autofix: lint + format prompts | `bun run fix`         |
-| Build the `dist/omp` binary    | `bun run build`       |
+| Build the `dist/pie` binary    | `bun run build`       |
 
 Type checks use Bun's built-in checker (`bun check --no-script`); the explicit
 flag bypasses each package's `check` script. Stable TypeScript is retained only

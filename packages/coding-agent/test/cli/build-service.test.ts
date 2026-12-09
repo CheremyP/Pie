@@ -11,7 +11,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/cli/build-service";
 import { TempDir, VERSION } from "@oh-my-pi/pi-utils";
 
-const fileName = "omp-darwin-arm64";
+const fileName = "pie-darwin-arm64";
 const host: BuildHost = { target: "macos-arm64", asset: "darwin-arm64", windows: false };
 const sha = (text: string) => Bun.SHA256.hash(text, "hex");
 
@@ -20,7 +20,7 @@ function answer(overrides: Record<string, unknown> = {}): Record<string, unknown
 	return {
 		build: { id: "20261011-120000-abcdef0", version: "18.8.9", channel: "stable" },
 		file: { name: fileName, platform: "macos", arch: "arm64", kind: "binary", size: 205_765_664, sha256: sha("new") },
-		download: "https://r2.test/omp/18.8.9/omp-darwin-arm64?X-Amz-Signature=x",
+		download: "https://r2.test/omp/18.8.9/pie-darwin-arm64?X-Amz-Signature=x",
 		patch: {
 			format: "file",
 			from: "20261001-120000-1234567",
@@ -40,7 +40,7 @@ describe("build service answers", () => {
 		expect(parsed).toEqual({
 			version: "18.8.9",
 			file: { name: fileName, size: 205_765_664, sha256: sha("new") },
-			download: "https://r2.test/omp/18.8.9/omp-darwin-arm64?X-Amz-Signature=x",
+			download: "https://r2.test/omp/18.8.9/pie-darwin-arm64?X-Amz-Signature=x",
 			patch: {
 				fromSha256: sha("old"),
 				fromVersion: "18.8.8",
@@ -59,7 +59,7 @@ describe("build service answers", () => {
 		[file({ sha256: sha("new").toUpperCase() }), "invalid sha256"],
 		[file({ sha256: "abc" }), "invalid sha256"],
 		[file({ size: 0 }), "invalid size"],
-		[file({ name: "omp-darwin-x64" }), "omp-darwin-x64 is not omp-darwin-arm64"],
+		[file({ name: "pie-darwin-x64" }), "pie-darwin-x64 is not pie-darwin-arm64"],
 		[{ download: "http://r2.test/omp" }, "no HTTPS download"],
 		[{ build: { version: "latest" } }, "no valid version"],
 	])("rejects an answer that cannot be installed safely (%j)", (overrides, error) => {
@@ -80,10 +80,10 @@ describe("build service targets", () => {
 			const resolved = resolveBuildHost(platform, arch, musl);
 			return { target: resolved.target, fileName: OMP_BUILD.fileName(resolved, "18.8.9") };
 		};
-		expect(resolve("darwin", "arm64", false)).toEqual({ target: "macos-arm64", fileName: "omp-darwin-arm64" });
-		expect(resolve("linux", "x64", true)).toEqual({ target: "linux-musl-x86_64", fileName: "omp-linux-musl-x64" });
-		expect(resolve("linux", "arm64", false)).toEqual({ target: "linux-arm64", fileName: "omp-linux-arm64" });
-		expect(resolve("win32", "x64", false)).toEqual({ target: "windows-x86_64", fileName: "omp-windows-x64.exe" });
+		expect(resolve("darwin", "arm64", false)).toEqual({ target: "macos-arm64", fileName: "pie-darwin-arm64" });
+		expect(resolve("linux", "x64", true)).toEqual({ target: "linux-musl-x86_64", fileName: "pie-linux-musl-x64" });
+		expect(resolve("linux", "arm64", false)).toEqual({ target: "linux-arm64", fileName: "pie-linux-arm64" });
+		expect(resolve("win32", "x64", false)).toEqual({ target: "windows-x86_64", fileName: "pie-windows-x64.exe" });
 	});
 
 	it.each([
@@ -126,7 +126,7 @@ describe("fetchBuild", () => {
 		expect(requests).toEqual([
 			{
 				url: "https://build.test/api/products/omp/latest/macos-arm64?channel=canary&from_version=18.8.8",
-				userAgent: `omp/${VERSION}`,
+				userAgent: `pie/${VERSION}`,
 				signal: expect.any(AbortSignal),
 			},
 		]);

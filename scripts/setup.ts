@@ -41,7 +41,7 @@ interface Step {
  * Returns a process-like exit code for the shared runner below.
  */
 function linkOmpWindows(repoRoot: string): number {
-	const target = path.join(repoRoot, "packages", "coding-agent", "scripts", "omp");
+	const target = path.join(repoRoot, "packages", "coding-agent", "scripts", "pie");
 	try {
 		fs.accessSync(target, fs.constants.F_OK);
 	} catch {
@@ -56,27 +56,30 @@ function linkOmpWindows(repoRoot: string): number {
 		// fall through to the default below
 	}
 	if (!globalBin) globalBin = path.join(process.env.BUN_INSTALL ?? path.join(os.homedir(), ".bun"), "bin");
-	const linkPath = path.join(globalBin, "omp");
-	try {
-		fs.mkdirSync(globalBin, { recursive: true });
+	const linkPie = (name: string): void => {
+		const linkPath = path.join(globalBin, name);
 		try {
 			fs.unlinkSync(linkPath);
 		} catch {
 			// nothing to replace
 		}
-		fs.symlinkSync(target, linkPath, "file");
-		console.log(`link-omp: linked ${linkPath} -> ${target}`);
-		return 0;
-	} catch (error) {
-		console.error(`link-omp: symlink failed (${error}), falling back to copy`);
 		try {
+			fs.symlinkSync(target, linkPath, "file");
+			console.log(`link-omp: linked ${linkPath} -> ${target}`);
+		} catch (error) {
+			console.error(`link-omp: symlink failed (${error}), falling back to copy`);
 			fs.copyFileSync(target, linkPath);
 			console.log(`link-omp: copied ${target} -> ${linkPath}`);
-			return 0;
-		} catch (copyError) {
-			console.error(`link-omp: copy failed: ${copyError}`);
-			return 1;
 		}
+	};
+	try {
+		fs.mkdirSync(globalBin, { recursive: true });
+		linkPie("pie");
+		linkPie("omp");
+		return 0;
+	} catch (error) {
+		console.error(`link-omp: failed: ${error}`);
+		return 1;
 	}
 }
 

@@ -220,8 +220,8 @@ function pathParts(filePath: string): string[] {
 function projectHint(ext: Extension): string | undefined {
 	if (ext.source.level !== "project") return undefined;
 	const parts = pathParts(ext.path);
-	const omp = parts.lastIndexOf(".omp");
-	const parent = omp > 0 ? parts[omp - 1] : undefined;
+	const marker = Math.max(parts.lastIndexOf(".pie"), parts.lastIndexOf(".omp"), parts.lastIndexOf(".pi"));
+	const parent = marker > 0 ? parts[marker - 1] : undefined;
 	return parent && parent !== "." ? parent : undefined;
 }
 

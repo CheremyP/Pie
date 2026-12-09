@@ -5,11 +5,12 @@
  * completeness and held-out leakage checks, and the round decision — so the
  * kernel facade only forwards arguments.
  *
- * On-disk layout (`.omp/ratchet/<flow>/`) follows the claude-api skill's eval
+ * On-disk layout (`.pie/ratchet/<flow>/`, or an existing `.omp/ratchet/<flow>/`) follows the claude-api skill's eval
  * layout so its report builders can read it: `_state.json`, `baseline/`,
  * `v<N>/` each holding `results.jsonl`, optional `errors.jsonl`, and
  * `traces/<id>_rep<k>.json` (train cases only).
  */
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { calculateUsageCost } from "@oh-my-pi/pi-catalog/models";
@@ -146,7 +147,12 @@ export function flowDir(cwd: string, flow: string): string {
 	if (!FLOW_NAME.test(flow)) {
 		throw new RatchetError(`Invalid flow name ${JSON.stringify(flow)}: use lowercase letters, digits, "-" or "_"`);
 	}
-	return path.join(cwd, RATCHET_ROOT, flow);
+	const preferred = path.join(cwd, ".pie", "ratchet", flow);
+	const legacy = path.join(cwd, RATCHET_ROOT, flow);
+	if (legacy !== preferred && fsSync.existsSync(legacy) && !fsSync.existsSync(path.dirname(preferred))) {
+		return legacy;
+	}
+	return preferred;
 }
 
 function toPosix(value: string): string {

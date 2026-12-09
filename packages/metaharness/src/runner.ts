@@ -33,12 +33,29 @@ const AGENT_IMPORT_PATH = "omp_local:OmpLocal";
 const PI_UPSTREAM_IMPORT_PATH = "pi_upstream:PiUpstream";
 /** Upstream `@earendil-works/pi-coding-agent` version pinned for `--agent pi`. */
 const PI_UPSTREAM_VERSION = "0.86.1";
-/** Agents this runner installs itself (config + secrets travel via `OMP_BENCH_*`). */
-const MANAGED_AGENTS: Record<string, true> = { omp: true, pi: true };
+/** Agents this runner installs itself (config + secrets travel via `OMP_BENCH_*`). `omp` stays so older job dirs still open. */
+const MANAGED_AGENTS: Record<string, true> = { pie: true, omp: true, pi: true };
+
+/** The local coding agent. `omp` is the previous name and is still accepted. */
+export function isManagedLocalAgent(agent: string): boolean {
+	return agent === "pie" || agent === "omp";
+}
+
+/**
+ * Live agent transcript. New runs write `agent/pie.txt`; a job that only has
+ * `agent/omp.txt` is still read.
+ */
+export function agentTranscriptPath(trialDir: string): string {
+	const current = path.join(trialDir, "agent", "pie.txt");
+	if (fs.existsSync(current)) return current;
+	const legacy = path.join(trialDir, "agent", "omp.txt");
+	if (fs.existsSync(legacy)) return legacy;
+	return current;
+}
 
 /** Container-side mount points for `--install source` (must match omp_local.py defaults). */
-const SOURCE_SRC_MOUNT = "/opt/omp/src";
-const SOURCE_BIN_MOUNT = "/opt/omp/bin";
+const SOURCE_SRC_MOUNT = "/opt/pie/src";
+const SOURCE_BIN_MOUNT = "/opt/pie/bin";
 
 /** Host address containers see on Apple Container's vmnet (bridge) network. */
 const VMNET_HOST_IP = "192.168.64.1";
@@ -112,7 +129,7 @@ function defaultConfig(): Config {
 		tools: null,
 		settings: {},
 
-		agent: "omp",
+		agent: "pie",
 		install: "source",
 		version: null,
 		tarball: null,
@@ -141,7 +158,7 @@ function defaultConfig(): Config {
 	};
 }
 
-const HELP = `metaharness runner (local omp)
+const HELP = `metaharness runner (local pie)
 
 Usage: metaharness harbor [options] [-- <extra harbor args>]
 
@@ -150,7 +167,7 @@ Commands:
 
 Model / agent:
   -m, --model <provider/model>   Model (repeatable). Default anthropic/claude-sonnet-4-6
-      --agent <name>             omp (default) | oracle | nop | any harbor agent
+      --agent <name>             pie (default) | oracle | nop | any harbor agent
       --install <source|local|published> omp install mode (default: source).
                                  source = mount /work/pi read-only + prebuilt linux deps tree; TS changes
                                  apply per-trial with no rebuild. local = pack a tarball. published = npm.
@@ -683,7 +700,7 @@ function parseTrial(dir: string, name: string): Trial | null {
 		}
 
 		// Realtime cost from the live agent omp.txt log, parsed incrementally.
-		const probe = probeTrialCost(path.join(dir, "agent", "omp.txt"));
+		const probe = probeTrialCost(agentTranscriptPath(dir));
 		const costUsd = probe?.costUsd ?? 0;
 		const tokIn = probe?.tokIn ?? 0;
 		const tokOut = probe?.tokOut ?? 0;
@@ -702,6 +719,8 @@ function parseTrial(dir: string, name: string): Trial | null {
 		};
 	}
 	// Trial finished: usage now comes from result.json; drop the live-parse state.
+	costProbes.delete(agentTranscriptPath(dir));
+	costProbes.delete(path.join(dir, "agent", "pie.txt"));
 	costProbes.delete(path.join(dir, "agent", "omp.txt"));
 	const raw = readJson(resultPath);
 	if (!raw || typeof raw !== "object") return null;
@@ -960,7 +979,7 @@ function writeReport(st: RenderState, benchDir: string, exitCode: number): strin
 	const tot = aggregate(trials, readJobResult(st.jobDir), st.expected);
 	const successPct = tot.done > 0 ? (tot.pass / tot.done) * 100 : 0;
 	const lines: string[] = [];
-	const isOmp = st.cfg.agent === "omp";
+	const isOmp = isManagedLocalAgent(st.cfg.agent);
 	const argsLabel = agentArgsLabel(st.cfg);
 	const baseModelLine = st.cfg.models.join(", ");
 	const modelLine = argsLabel ? `${baseModelLine} (${argsLabel})` : baseModelLine;
@@ -1021,7 +1040,7 @@ function readPkgVersion(): string {
 }
 
 function buildTarball(benchDir: string): string {
-	process.stdout.write(dim("packing local omp (bun pm pack)…\n"));
+	process.stdout.write(dim("packing local pie (bun pm pack)…\n"));
 	const r = spawnSync("bun", ["pm", "pack", "--destination", benchDir], {
 		cwd: CODING_AGENT_DIR,
 		encoding: "utf8",
@@ -1613,7 +1632,7 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 	if (!which("harbor")) {
 		throw new Error("harbor not found on PATH. Install with: uv tool install harbor");
 	}
-	if (cfg.agent === "omp" && cfg.envType === "docker" && !which("docker")) {
+	if (isManagedLocalAgent(cfg.agent) && cfg.envType === "docker" && !which("docker")) {
 		throw new Error("docker not found on PATH (required to run task containers).");
 	}
 	if (cfg.envType === "apple-container" && !which("container")) {
@@ -1636,7 +1655,7 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 
 	// tarball (local install only)
 	let tarball: string | null = cfg.tarball;
-	if (cfg.agent === "omp" && cfg.install === "local" && !cfg.binaryArm64 && !cfg.binaryX64) {
+	if (isManagedLocalAgent(cfg.agent) && cfg.install === "local" && !cfg.binaryArm64 && !cfg.binaryX64) {
 		if (tarball) {
 			process.stdout.write(dim(`using tarball ${tarball}\n`));
 		} else if (cfg.build) {
@@ -1649,13 +1668,13 @@ async function runBenchmark(cfg: Config): Promise<BenchmarkRun> {
 
 	// source mount (default): repo bind-mounted read-only + cached linux deps tree
 	let source: SourceMount | null = null;
-	if (cfg.agent === "omp" && cfg.install === "source" && !cfg.binaryArm64 && !cfg.binaryX64) {
+	if (isManagedLocalAgent(cfg.agent) && cfg.install === "source" && !cfg.binaryArm64 && !cfg.binaryX64) {
 		source = prepareSourceDeps(cfg);
 	}
 
 	// models.yml (gateway)
 	let modelsYaml = "";
-	if (cfg.agent === "omp" && cfg.gateway) {
+	if (isManagedLocalAgent(cfg.agent) && cfg.gateway) {
 		modelsYaml = writeModelsYaml(benchDir, cfg);
 		if (!gatewayHealthOk(cfg.gatewayUrl)) {
 			process.stderr.write(

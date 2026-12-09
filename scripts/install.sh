@@ -339,20 +339,21 @@ install_binary() {
         exit 1
     fi
     chmod +x "$DOWNLOAD_PATH"
-    mv -f "$DOWNLOAD_PATH" "${INSTALL_DIR}/omp"
+    mv -f "$DOWNLOAD_PATH" "${INSTALL_DIR}/pie"
+    ln -sfn pie "${INSTALL_DIR}/omp"
 
     # Verify the freshly installed binary can actually start before reporting
     # success. Bun's musl-target binaries link libstdc++/libgcc dynamically,
     # which stock Alpine/musl systems do not ship, so the download succeeds while
     # the binary exits 127 with relocation errors. Never claim success for a
     # binary that cannot run.
-    if ! SMOKE_OUTPUT="$("${INSTALL_DIR}/omp" --version 2>&1)"; then
+    if ! SMOKE_OUTPUT="$("${INSTALL_DIR}/pie" --version 2>&1)"; then
         echo ""
-        echo "✗ omp was downloaded to ${INSTALL_DIR}/omp but cannot start:"
+        echo "✗ pie was downloaded to ${INSTALL_DIR}/pie but cannot start:"
         echo "$SMOKE_OUTPUT" | sed 's/^/    /'
         if [ "$PLATFORM" = "linux-musl" ]; then
             echo ""
-            echo "The musl build links libstdc++/libgcc dynamically. Install them, then re-run 'omp':"
+            echo "The musl build links libstdc++/libgcc dynamically. Install them, then re-run 'pie':"
             if command -v apk >/dev/null 2>&1; then
                 echo "    apk add libstdc++ libgcc"
             else
@@ -363,19 +364,19 @@ install_binary() {
     fi
 
     echo ""
-    echo "✓ Installed omp to ${INSTALL_DIR}/omp"
+    echo "✓ Installed pie to ${INSTALL_DIR}/pie (omp remains available as an alias)"
 
-    # An omp earlier on PATH (a previous `bun install -g`, Homebrew, ...) keeps
+    # A pie earlier on PATH (a previous `bun install -g`, Homebrew, ...) keeps
     # winning over this install until it is removed or INSTALL_DIR moves ahead.
-    ACTIVE_OMP="$(command -v omp 2>/dev/null || true)"
-    if [ -n "$ACTIVE_OMP" ] && ! [ "$ACTIVE_OMP" -ef "${INSTALL_DIR}/omp" ]; then
-        echo "'omp' still resolves to ${ACTIVE_OMP}; remove that install or put ${INSTALL_DIR} ahead of it on PATH."
+    ACTIVE_PIE="$(command -v pie 2>/dev/null || true)"
+    if [ -n "$ACTIVE_PIE" ] && ! [ "$ACTIVE_PIE" -ef "${INSTALL_DIR}/pie" ]; then
+        echo "'pie' still resolves to ${ACTIVE_PIE}; remove that install or put ${INSTALL_DIR} ahead of it on PATH."
         return
     fi
 
     # Check if in PATH
     case ":$PATH:" in
-        *":$INSTALL_DIR:"*) echo "Run 'omp' to get started!" ;;
+        *":$INSTALL_DIR:"*) echo "Run 'pie' to get started!" ;;
         *) print_path_hint ;;
     esac
 }
@@ -543,6 +544,7 @@ uninstall_bun_package() {
         echo "Failed to remove $PACKAGE with bun"
         exit 1
     }
+    remove_taken_over_launcher "${BUN_INSTALL_BIN:-$bun_root/bin}/pie"
     remove_taken_over_launcher "${BUN_INSTALL_BIN:-$bun_root/bin}/omp"
 }
 
@@ -556,6 +558,7 @@ uninstall_npm_package() {
         echo "Failed to remove $PACKAGE with npm"
         exit 1
     }
+    remove_taken_over_launcher "$(npm prefix -g)/bin/pie"
     remove_taken_over_launcher "$(npm prefix -g)/bin/omp"
 }
 
@@ -585,17 +588,23 @@ assert_safe_state_root() {
 # `omp config init-xdg` moved state to.
 remove_state() {
     set --
-    state_root="$HOME/${PI_CONFIG_DIR:-.omp}"
+    state_root="$HOME/${PI_CONFIG_DIR:-.pie}"
     if [ -d "$state_root" ]; then
         assert_safe_state_root "$state_root"
         set -- "$state_root"
     fi
+    if [ -d "$HOME/.omp" ] && [ "$HOME/.omp" != "$state_root" ]; then
+        assert_safe_state_root "$HOME/.omp"
+        set -- "$@" "$HOME/.omp"
+    fi
     for xdg_home in "${XDG_DATA_HOME:-}" "${XDG_STATE_HOME:-}" "${XDG_CACHE_HOME:-}"; do
-        [ -n "$xdg_home" ] && [ -d "$xdg_home/omp" ] || continue
-        for listed in "$@"; do
-            [ "$listed" = "$xdg_home/omp" ] && continue 2
+        for xdg_name in pie omp; do
+            [ -n "$xdg_home" ] && [ -d "$xdg_home/$xdg_name" ] || continue
+            for listed in "$@"; do
+                [ "$listed" = "$xdg_home/$xdg_name" ] && continue 2
+            done
+            set -- "$@" "$xdg_home/$xdg_name"
         done
-        set -- "$@" "$xdg_home/omp"
     done
     [ $# -gt 0 ] || return 0
 
@@ -636,10 +645,15 @@ remove_state() {
 uninstall_omp() {
     removed=""
     brewed=""
+    if path_exists "${INSTALL_DIR}/pie"; then
+        remove_path "${INSTALL_DIR}/pie"
+        removed=1
+    fi
     if path_exists "${INSTALL_DIR}/omp"; then
         remove_path "${INSTALL_DIR}/omp"
         removed=1
     fi
+    remove_update_leftovers "${INSTALL_DIR}/pie"
     remove_update_leftovers "${INSTALL_DIR}/omp"
     if uninstall_bun_package; then
         removed=1

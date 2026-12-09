@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The harness launches `pie` by default, installs it at `/opt/pie/pie`, and writes `agent/pie.txt`. Jobs and logs that still say `omp` keep working.
+
 ## [19.4.0] - 2026-11-30
 
 ### Fixed

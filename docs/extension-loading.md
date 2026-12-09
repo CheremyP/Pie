@@ -387,7 +387,7 @@ described in [Extensions](./extensions.md#background-work-ctxsetinterval--ctxset
 
 ```text
 <repo>/
-  .omp/
+  .pie/
     settings.json
     extensions/
       checks/
@@ -399,13 +399,13 @@ described in [Extensions](./extensions.md#background-work-ctxsetinterval--ctxset
 
 ```json
 {
-	"omp": {
+	"pie": {
 		"extensions": ["./src/check-a.ts", "./src/check-b.js"]
 	}
 }
 ```
 
-Legacy manifest key still accepted:
+`omp` and `pi` manifest keys are still accepted:
 
 ```json
 {

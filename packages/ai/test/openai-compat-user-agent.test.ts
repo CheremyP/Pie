@@ -98,7 +98,7 @@ describe("stream User-Agent", () => {
 		);
 		expect(captured.url).toBe("https://api.x.ai/v1/responses");
 		expect(captured.userAgent).toBe(USER_AGENT);
-		expect(captured.userAgent).toMatch(/^omp\/\d+\.\d+\.\d+$/);
+		expect(captured.userAgent).toMatch(/^pie\/\d+\.\d+\.\d+$/);
 	});
 
 	test("OpenAI Completions POST does not send omp User-Agent", async () => {

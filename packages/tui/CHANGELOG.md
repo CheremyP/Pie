@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Desktop and terminal notifications identify the app as `pie`.
+
 ## [19.4.9] - 2026-12-08
 
 ### Added

@@ -435,7 +435,7 @@ export class ManagerServer {
 			benchmark,
 			jobName,
 			dataset,
-			agent: request.agent ?? "omp",
+			agent: request.agent ?? "pie",
 			models: [request.model],
 			prewalk: request.prewalk,
 			config: { ...request },

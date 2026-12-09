@@ -75,7 +75,7 @@ describe("buildDesktopNotifyCommand", () => {
 	const gdbus: DesktopNotifier = { kind: "gdbus", path: "/usr/bin/gdbus" };
 
 	it.each([
-		["plain", "ping", "normal", "omp", "ping"],
+		["plain", "ping", "normal", "pie", "ping"],
 		[
 			"structured",
 			{ title: "Session 12", body: "Complete", urgency: "critical" },
@@ -83,12 +83,12 @@ describe("buildDesktopNotifyCommand", () => {
 			"Session 12",
 			"Complete",
 		],
-		["blank title", { title: "   ", body: "Waiting" }, "normal", "omp", "Waiting"],
+		["blank title", { title: "   ", body: "Waiting" }, "normal", "pie", "Waiting"],
 	] as const)("encodes %s messages for notify-send", (_kind, input, urgency, title, body) => {
 		expect(buildDesktopNotifyCommand(notifySend, input)).toEqual([
 			"/usr/bin/notify-send",
 			"--app-name",
-			"omp",
+			"pie",
 			`--urgency=${urgency}`,
 			"--expire-time=5000",
 			title,
@@ -107,7 +107,7 @@ describe("buildDesktopNotifyCommand", () => {
 			"/org/freedesktop/Notifications",
 			"--method",
 			"org.freedesktop.Notifications.Notify",
-			"omp",
+			"pie",
 			"0",
 			"",
 			"omp",
@@ -132,7 +132,7 @@ describe("sendDesktopNotification", () => {
 			cmd: [
 				"/usr/bin/notify-send",
 				"--app-name",
-				"omp",
+				"pie",
 				"--urgency=normal",
 				"--expire-time=5000",
 				"Session",

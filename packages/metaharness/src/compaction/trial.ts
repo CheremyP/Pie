@@ -45,7 +45,7 @@ import {
 } from "./programbench";
 import { type RemoteHost, shq } from "./remote";
 
-const OMP_PATH = "/opt/omp/omp";
+const OMP_PATH = "/opt/pie/pie";
 /** Read-only bind mount holding prompts, the relay, and omp config. */
 const SUPPORT_DIR = "/opt/cbench";
 const GATEWAY_SOCKET_DIR = "/run/omp-gw";
@@ -209,7 +209,7 @@ export async function runTrial(config: TrialConfig): Promise<TrialSummary> {
 	const remoteRun = path.posix.join(config.remoteRoot, "runs", config.runName);
 	const supportDir = path.posix.join(remoteRun, "support");
 	const socketDir = path.posix.join(remoteRun, "gw");
-	const remoteBinary = path.posix.join(config.remoteRoot, "bin", `omp-linux-x64-${config.binary.version}`);
+	const remoteBinary = path.posix.join(config.remoteRoot, "bin", `pie-linux-x64-${config.binary.version}`);
 	await fs.mkdir(config.localDir, { recursive: true });
 
 	await host.sh(`mkdir -p ${shq(supportDir)} ${shq(socketDir)} ${shq(path.posix.dirname(remoteBinary))}`);
@@ -630,10 +630,10 @@ async function startContainer(
 	// A fork image carries the baseline's /logs (its segment logs would be re-read as ours)
 	// and the stale single-writer lock of the session it captured mid-run.
 	await host.sh(
-		`docker exec -u root ${shq(container)} sh -c ${shq(`rm -rf /logs ${SESSION_DIR}/.*.lock*; mkdir -p /logs ${AGENT_HOME}/.omp/agent && chown -R ${AGENT_USER}: /logs ${AGENT_HOME}`)}`,
+		`docker exec -u root ${shq(container)} sh -c ${shq(`rm -rf /logs ${SESSION_DIR}/.*.lock*; mkdir -p /logs ${AGENT_HOME}/.pie/agent && chown -R ${AGENT_USER}: /logs ${AGENT_HOME}`)}`,
 	);
 	await host.sh(
-		`docker exec ${shq(container)} cp ${SUPPORT_DIR}/config.yml ${SUPPORT_DIR}/models.yml ${AGENT_HOME}/.omp/agent/`,
+		`docker exec ${shq(container)} cp ${SUPPORT_DIR}/config.yml ${SUPPORT_DIR}/models.yml ${AGENT_HOME}/.pie/agent/`,
 	);
 	await host.sh(
 		`docker exec -d ${shq(container)} python3 ${SUPPORT_DIR}/gw-relay.py ${GATEWAY_SOCKET_DIR}/gw.sock ${RELAY_PORT}`,

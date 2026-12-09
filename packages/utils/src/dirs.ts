@@ -1,14 +1,18 @@
 /**
- * Centralized path helpers for omp config directories.
+ * Centralized path helpers for pie config directories.
  *
- * Uses PI_CONFIG_DIR (default ".omp") for the config root and
- * PI_CODING_AGENT_DIR to override the agent directory.
+ * Uses PI_CONFIG_DIR (default ".pie") for the config root and
+ * PI_CODING_AGENT_DIR to override the agent directory. An existing ".omp" or
+ * ".pi" directory is used when ".pie" is absent, so older installs keep their
+ * state without a move.
  *
- * On Linux, if XDG_DATA_HOME / XDG_STATE_HOME / XDG_CACHE_HOME environment
- * variables are set, paths are redirected to XDG-compliant locations under
- * $XDG_*_HOME/omp/. This requires running `omp config migrate` first to
- * move data to the new locations. No filesystem existence checks are performed
- * — if the env var is set, omp trusts that the migration has been done.
+ * On Linux and macOS, if XDG_DATA_HOME / XDG_STATE_HOME / XDG_CACHE_HOME are
+ * set, paths are redirected under $XDG_*_HOME/pie/ when that directory exists,
+ * otherwise under an existing $XDG_*_HOME/omp/. This requires running
+ * `pie config migrate` first to move data. No filesystem existence checks are
+ * performed for the XDG env vars themselves — if the env var is set, pie
+ * trusts that the migration has been done and only checks which app directory
+ * is present.
  */
 
 import * as fs from "node:fs";
@@ -19,14 +23,23 @@ import { engines, version } from "../package.json" with { type: "json" };
 import { isEnoent, isEnotdir } from "./fs-error";
 import { isBunTestRuntime } from "./test-runtime";
 
-/** App name (e.g. "omp") */
-export const APP_NAME: string = "omp";
+/** App name (e.g. "pie") */
+export const APP_NAME: string = "pie";
 
-/** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit omp traffic to. */
+/** Public homepage that inference gateways (OpenRouter, Vercel AI Gateway) credit pie traffic to. */
 export const APP_URL: string = "https://omp.sh/";
 
-/** Config directory name (e.g. ".omp") */
-export const CONFIG_DIR_NAME: string = ".omp";
+/** Config directory name written for new installs (e.g. ".pie") */
+export const CONFIG_DIR_NAME: string = ".pie";
+
+/**
+ * Older config directory names, preferred last. A directory that exists is
+ * used when {@link CONFIG_DIR_NAME} does not, so reads keep working.
+ */
+export const LEGACY_CONFIG_DIR_NAMES = [".omp", ".pi"] as const;
+
+/** Project and home config directory names, preferred first. */
+export const CONFIG_DIR_CANDIDATES = [CONFIG_DIR_NAME, ...LEGACY_CONFIG_DIR_NAMES] as const;
 
 /** Ordered main settings filenames: canonical write target first, legacy-compatible YAML fallback second. */
 export const MAIN_CONFIG_FILENAMES = ["config.yml", "config.yaml"] as const;
@@ -34,14 +47,14 @@ export const MAIN_CONFIG_FILENAMES = ["config.yml", "config.yaml"] as const;
 /** Version (e.g. "1.0.0") */
 export const VERSION: string = version;
 
-/** Default User-Agent header string (e.g. "omp/17.2.12") */
-export const USER_AGENT = `omp/${VERSION}`;
+/** Default User-Agent header string (e.g. "pie/17.2.12") */
+export const USER_AGENT = `pie/${VERSION}`;
 
 /** Minimum Bun version */
 export const MIN_BUN_VERSION: string = engines.bun.replace(/[^0-9.]/g, "");
 
 const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const PROFILE_ENV_KEYS = ["OMP_PROFILE", "PI_PROFILE"] as const;
+const PROFILE_ENV_KEYS = ["PIE_PROFILE", "OMP_PROFILE", "PI_PROFILE"] as const;
 
 /**
  * Names Windows treats as reserved device aliases. Matches the basename
@@ -81,7 +94,7 @@ export function normalizeProfileName(profile: string | undefined): string | unde
 		isWindowsReservedBasename(normalized)
 	) {
 		throw new Error(
-			`Invalid OMP profile "${profile}". Profile names must match ${PROFILE_NAME_RE.source}, ` +
+			`Invalid profile "${profile}". Profile names must match ${PROFILE_NAME_RE.source}, ` +
 				`cannot be "." or "..", cannot end with ".", and cannot be a Windows reserved device name ` +
 				`(CON, PRN, AUX, NUL, COM0-9, LPT0-9, or any of those with an extension).`,
 		);
@@ -90,19 +103,25 @@ export function normalizeProfileName(profile: string | undefined): string | unde
 }
 
 /**
- * Resolve the active profile from the two profile env vars. `OMP_PROFILE` is the
- * canonical variable and takes precedence; `PI_PROFILE` is the legacy
- * compatibility fallback, consulted only when `OMP_PROFILE` is undefined. An
- * explicitly-empty `OMP_PROFILE` therefore selects the default profile rather
- * than silently inheriting `PI_PROFILE`. Delegates validation/normalization to
+ * Resolve the active profile. `PIE_PROFILE` is canonical and takes precedence;
+ * `OMP_PROFILE`, then `PI_PROFILE`, are compatibility fallbacks, each consulted
+ * only when every higher-priority variable is undefined. An explicitly-empty
+ * `PIE_PROFILE` therefore selects the default profile rather than silently
+ * inheriting `OMP_PROFILE`. Delegates validation/normalization to
  * {@link normalizeProfileName} (which throws on a syntactically invalid value).
  */
-export function resolveProfileEnv(omp: string | undefined, pi: string | undefined): string | undefined {
-	return normalizeProfileName(omp !== undefined ? omp : pi);
+export function resolveProfileEnv(
+	pie: string | undefined,
+	omp: string | undefined,
+	pi: string | undefined,
+): string | undefined {
+	if (pie !== undefined) return normalizeProfileName(pie);
+	if (omp !== undefined) return normalizeProfileName(omp);
+	return normalizeProfileName(pi);
 }
 
 function getProfileFromEnv(): string | undefined {
-	return resolveProfileEnv(process.env.OMP_PROFILE, process.env.PI_PROFILE);
+	return resolveProfileEnv(process.env.PIE_PROFILE, process.env.OMP_PROFILE, process.env.PI_PROFILE);
 }
 
 /**
@@ -111,7 +130,7 @@ function getProfileFromEnv(): string | undefined {
  * crash a bare `import` of this module with an uncaught stack trace before the
  * CLI's error handling is in scope. The default profile is used instead; the
  * CLI re-validates the env (see `runCli` in coding-agent/src/cli.ts) so the
- * user still gets a clean "Invalid OMP profile" message.
+ * user still gets a clean "Invalid profile" message.
  */
 function readProfileFromEnvSafe(): string | undefined {
 	try {
@@ -121,9 +140,32 @@ function readProfileFromEnvSafe(): string | undefined {
 	}
 }
 
-/** Profile-independent config root (~/.omp), shared by every omp profile. */
+function configDirExists(dir: string): boolean {
+	try {
+		return fs.statSync(dir).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * First existing config directory under `parent` (`.pie`, then `.omp`, then
+ * `.pi`), or `.pie` when none of them exist so new writes land on the current
+ * name. `PI_CONFIG_DIR` is a home-root override and is not applied here.
+ */
+export function resolveExistingConfigDir(parent: string): string {
+	for (const name of CONFIG_DIR_CANDIDATES) {
+		const dir = path.join(parent, name);
+		if (configDirExists(dir)) return dir;
+	}
+	return path.join(parent, CONFIG_DIR_NAME);
+}
+
+/** Profile-independent config root (~/.pie, or an existing ~/.omp / ~/.pi), shared by every profile. */
 export function getBaseConfigRoot(): string {
-	return path.join(os.homedir(), getConfigDirName());
+	const override = process.env.PI_CONFIG_DIR;
+	if (override) return path.join(os.homedir(), override);
+	return resolveExistingConfigDir(os.homedir());
 }
 
 function getProfileConfigRoot(profile: string | undefined): string {
@@ -131,8 +173,18 @@ function getProfileConfigRoot(profile: string | undefined): string {
 	return profile ? path.join(root, "profiles", profile) : root;
 }
 
-function readPiProfileFromEnvSafe(): string | undefined {
+/**
+ * The profile name a higher-priority variable bypassed by explicitly selecting
+ * the default. That name's derived agent dir must not become the default
+ * baseline. `PIE_PROFILE` set (including empty) looks at `OMP_PROFILE` then
+ * `PI_PROFILE`; otherwise an explicit `OMP_PROFILE` looks at `PI_PROFILE`.
+ */
+function readBypassedProfileFromEnvSafe(): string | undefined {
 	try {
+		if (process.env.PIE_PROFILE !== undefined) {
+			const lower = process.env.OMP_PROFILE !== undefined ? process.env.OMP_PROFILE : process.env.PI_PROFILE;
+			return normalizeProfileName(lower);
+		}
 		return normalizeProfileName(process.env.PI_PROFILE);
 	} catch {
 		return undefined;
@@ -374,6 +426,30 @@ export function getConfigDirName(): string {
 	return process.env.PI_CONFIG_DIR || CONFIG_DIR_NAME;
 }
 
+/** XDG app directory names, preferred first. An existing `omp` tree is used when `pie` is absent. */
+const XDG_APP_NAMES = [APP_NAME, "omp"] as const;
+
+/**
+ * Existing XDG app directory under `base`. With a profile, only that profile's
+ * directory counts — the base app root must not relocate a named profile.
+ */
+function resolveXdgAppDir(base: string, profile?: string): string | undefined {
+	try {
+		for (const name of XDG_APP_NAMES) {
+			const appRoot = path.join(base, name);
+			if (profile) {
+				const profilePath = path.join(appRoot, "profiles", profile);
+				if (fs.existsSync(profilePath)) return profilePath;
+			} else if (fs.existsSync(appRoot)) {
+				return appRoot;
+			}
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
+}
+
 // =============================================================================
 // DirResolver — cached, XDG-aware path resolution
 // =============================================================================
@@ -423,14 +499,15 @@ class DirResolver {
 		const isDefault = this.agentDir === defaultAgent;
 
 		// XDG is a Linux convention. On supported platforms, default profile state
-		// resolves under $XDG_*_HOME/omp once `omp config init-xdg` has migrated
-		// the user's data. Named profiles follow a stricter rule: the XDG choice
-		// is keyed on the profile-specific XDG path, never the base app root.
+		// resolves under $XDG_*_HOME/pie when that directory exists, otherwise an
+		// existing $XDG_*_HOME/omp, once `pie config init-xdg` has migrated the
+		// user's data. Named profiles follow a stricter rule: the XDG choice is
+		// keyed on the profile-specific XDG path, never the base app root.
 		//
 		// Why: if we consulted the base app root for named profiles too, the same
-		// profile could resolve to `~/.omp/profiles/<name>` on first activation
-		// (when no $XDG_*_HOME/omp exists yet) and then silently move to
-		// `$XDG_*_HOME/omp/profiles/<name>` the moment the base appeared, orphaning
+		// profile could resolve to `~/.pie/profiles/<name>` on first activation
+		// (when no $XDG_*_HOME/pie exists yet) and then silently move to
+		// `$XDG_*_HOME/pie/profiles/<name>` the moment the base appeared, orphaning
 		// the earlier state. Pinning on the profile path means a profile's location
 		// is decided at first activation and stays put until the user explicitly
 		// migrates it (e.g. by mkdir'ing the XDG profile dir).
@@ -442,16 +519,7 @@ class DirResolver {
 			const resolveIf = (envVar: string) => {
 				const value = process.env[envVar];
 				if (!value) return undefined;
-				try {
-					const appRoot = path.join(value, APP_NAME);
-					if (profile) {
-						const profilePath = path.join(appRoot, "profiles", profile);
-						if (fs.existsSync(profilePath)) return profilePath;
-						return undefined;
-					}
-					return fs.existsSync(appRoot) ? appRoot : undefined;
-				} catch {}
-				return undefined;
+				return resolveXdgAppDir(value, profile);
 			};
 			xdgData = resolveIf("XDG_DATA_HOME");
 			xdgState = resolveIf("XDG_STATE_HOME");
@@ -467,11 +535,7 @@ class DirResolver {
 			if (!xdgPlatform) return undefined;
 			const value = process.env[envVar];
 			if (!value) return undefined;
-			try {
-				const appRoot = path.join(value, APP_NAME);
-				return fs.existsSync(appRoot) ? appRoot : undefined;
-			} catch {}
-			return undefined;
+			return resolveXdgAppDir(value);
 		};
 
 		this.rootDirs = {
@@ -554,7 +618,7 @@ let activeProfile = readProfileFromEnvSafe();
 function resolveActiveAgentDirOverride(): string | undefined {
 	return activeProfile
 		? undefined
-		: resolvePreProfileAgentDir(undefined, process.env.PI_CODING_AGENT_DIR, readPiProfileFromEnvSafe());
+		: resolvePreProfileAgentDir(undefined, process.env.PI_CODING_AGENT_DIR, readBypassedProfileFromEnvSafe());
 }
 
 let dirs = new DirResolver({
@@ -575,7 +639,7 @@ let dirs = new DirResolver({
 let preProfileAgentDirEnv: string | undefined = resolvePreProfileAgentDir(
 	activeProfile,
 	process.env.PI_CODING_AGENT_DIR,
-	activeProfile ?? readPiProfileFromEnvSafe(),
+	activeProfile ?? readBypassedProfileFromEnvSafe(),
 );
 // Anchor home for the resolver. Captured at module load to stay stable across
 // test mocks of `os.homedir()`. `getPluginsDir(home)` compares against this so
@@ -654,7 +718,7 @@ export function __resetProfileSnapshotForTests(): void {
 	preProfileAgentDirEnv = resolvePreProfileAgentDir(
 		activeProfile,
 		process.env.PI_CODING_AGENT_DIR,
-		activeProfile ?? readPiProfileFromEnvSafe(),
+		activeProfile ?? readBypassedProfileFromEnvSafe(),
 	);
 }
 
@@ -712,12 +776,13 @@ export function setProfile(profile: string | undefined): void {
 		preProfileAgentDirEnv = resolvePreProfileAgentDir(
 			undefined,
 			process.env.PI_CODING_AGENT_DIR,
-			readPiProfileFromEnvSafe(),
+			readBypassedProfileFromEnvSafe(),
 		);
 	}
 	activeProfile = next;
 	if (activeProfile) {
 		dirs = new DirResolver({ profile: activeProfile });
+		process.env.PIE_PROFILE = activeProfile;
 		process.env.OMP_PROFILE = activeProfile;
 		process.env.PI_PROFILE = activeProfile;
 		process.env.PI_CODING_AGENT_DIR = dirs.agentDir;
@@ -748,9 +813,9 @@ export function getAgentDir(): string {
 	return dirs.agentDir;
 }
 
-/** Get the project-local config directory (.omp). */
+/** Get the project-local config directory (`.pie`, or an existing `.omp` / `.pi`). */
 export function getProjectAgentDir(cwd: string = getProjectDir()): string {
-	return path.join(cwd, CONFIG_DIR_NAME);
+	return resolveExistingConfigDir(cwd);
 }
 
 // =============================================================================
@@ -827,7 +892,9 @@ export function getLogPath(date = new Date(), pid = process.pid): string {
  */
 export function getPluginsDir(home?: string): string {
 	if (home !== undefined && home !== RESOLVER_HOME) {
-		return path.join(home, getConfigDirName(), "plugins");
+		const override = process.env.PI_CONFIG_DIR;
+		const root = override ? path.join(home, override) : resolveExistingConfigDir(home);
+		return path.join(root, "plugins");
 	}
 	return dirs.rootSubdir("plugins", "data");
 }
@@ -1377,14 +1444,14 @@ let cachedInstallId: string | null = null;
 
 const INSTALL_ID_FILE = "install-id";
 /**
- * Application label for usage attribution (`OMP_APP_NAME`), defaulting to
- * `omp`. Embedders that drive omp programmatically (robomp, CI bots, …) set
- * the env var so broker-side per-client burn tracking can answer "what did
- * app X use" instead of folding everything into one install-wide bucket.
+ * Application label for usage attribution (`PIE_APP_NAME`, then `OMP_APP_NAME`),
+ * defaulting to `pie`. Embedders that drive pie programmatically (robomp, CI
+ * bots, …) set the env var so broker-side per-client burn tracking can answer
+ * "what did app X use" instead of folding everything into one install-wide bucket.
  */
 export function getAppName(): string {
-	const value = process.env.OMP_APP_NAME?.trim();
-	return value ? value : "omp";
+	const value = process.env.PIE_APP_NAME?.trim() || process.env.OMP_APP_NAME?.trim();
+	return value ? value : APP_NAME;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

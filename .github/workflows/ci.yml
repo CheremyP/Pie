@@ -787,43 +787,43 @@ jobs:
                - {
                     platform: darwin,
                     target_id: darwin-x64,
-                    binary_path: packages/coding-agent/binaries/omp-darwin-x64,
+                    binary_path: packages/coding-agent/binaries/pie-darwin-x64,
                     native_targets: darwin-x64,
                  }
                - {
                     platform: darwin,
                     target_id: darwin-arm64,
-                    binary_path: packages/coding-agent/binaries/omp-darwin-arm64,
+                    binary_path: packages/coding-agent/binaries/pie-darwin-arm64,
                     native_targets: darwin-arm64,
                  }
                - {
                     platform: linux,
                     target_id: linux-x64,
-                    binary_path: packages/coding-agent/binaries/omp-linux-x64,
+                    binary_path: packages/coding-agent/binaries/pie-linux-x64,
                     native_targets: linux-x64,
                  }
                - {
                     platform: linux,
                     target_id: linux-musl-x64,
-                    binary_path: packages/coding-agent/binaries/omp-linux-musl-x64,
+                    binary_path: packages/coding-agent/binaries/pie-linux-musl-x64,
                     native_targets: linux-musl-x64,
                  }
                - {
                     platform: linux,
                     target_id: linux-arm64,
-                    binary_path: packages/coding-agent/binaries/omp-linux-arm64,
+                    binary_path: packages/coding-agent/binaries/pie-linux-arm64,
                     native_targets: linux-arm64,
                  }
                - {
                     platform: linux,
                     target_id: linux-musl-arm64,
-                    binary_path: packages/coding-agent/binaries/omp-linux-musl-arm64,
+                    binary_path: packages/coding-agent/binaries/pie-linux-musl-arm64,
                     native_targets: linux-musl-arm64,
                  }
                - {
                     platform: win32,
                     target_id: win32-x64,
-                    binary_path: packages/coding-agent/binaries/omp-windows-x64.exe,
+                    binary_path: packages/coding-agent/binaries/pie-windows-x64.exe,
                     native_targets: win32-x64,
                  }
                # Addon cross-built by Bazel (clang-cl + xwin arm64 splat) in
@@ -831,7 +831,7 @@ jobs:
                - {
                     platform: win32,
                     target_id: win32-arm64,
-                    binary_path: packages/coding-agent/binaries/omp-windows-arm64.exe,
+                    binary_path: packages/coding-agent/binaries/pie-windows-arm64.exe,
                     native_targets: win32-arm64,
                  }
       runs-on: ubuntu-22.04
@@ -1205,7 +1205,7 @@ jobs:
          - name: Generate checksums
            run: |
               bun run ci:release:checksums SHA256SUMS.txt \
-                packages/coding-agent/binaries/omp-* \
+                packages/coding-agent/binaries/pie-* \
                 packages/browser-relay/dist/omp-browser-relay-extension.zip \
                 LICENSE
          # SHA256SUMS.txt.p7s: a detached, timestamped CMS signature from the
@@ -1225,7 +1225,7 @@ jobs:
               tag_name: ${{ needs.release_metadata.outputs.release-tag }}
               prerelease: ${{ needs.release_metadata.outputs.channel == 'canary' }}
               files: |
-                 packages/coding-agent/binaries/omp-*
+                 packages/coding-agent/binaries/pie-*
                  packages/browser-relay/dist/omp-browser-relay-extension.zip
                  LICENSE
                  SHA256SUMS.txt
@@ -1271,7 +1271,7 @@ jobs:
               path: packages/coding-agent
          # Dependency-free script (bun APIs + curl), so no `bun install`.
          - name: Publish to build.stencil.so
-           run: bun scripts/ci-build-upload.ts "${{ needs.release_metadata.outputs.release-tag }}" packages/coding-agent/binaries/omp-*
+           run: bun scripts/ci-build-upload.ts "${{ needs.release_metadata.outputs.release-tag }}" packages/coding-agent/binaries/pie-*
 
    release_npm:
       name: Publish to npm

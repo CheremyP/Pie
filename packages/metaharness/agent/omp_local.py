@@ -120,7 +120,7 @@ _patch_apple_container_dns()
 _TARBALL_DST = "/tmp/omp-local.tgz"
 _MODELS_DST = "/tmp/omp-models.yml"
 _CONFIG_DST = "/tmp/omp-config.yml"
-_OUTPUT_FILENAME = "omp.txt"
+_OUTPUT_FILENAME = "pie.txt"
 
 # omp's daemon broker stops the services the agent started (bash `name` +
 # `ready`) once its last client has been gone for OMP_DAEMON_IDLE_GRACE_MS
@@ -275,8 +275,8 @@ class OmpLocal(BaseInstalledAgent):
         # the in-container omp run, JSON-encoded in OMP_BENCH_FORWARD_ENV.
         self._forward_env = self._parse_forward_env()
         # Source-mount paths (defaults must match the runner's compose overlay).
-        self._source_dir = _env("OMP_BENCH_SOURCE_DIR", "/opt/omp/src")
-        self._source_bun = _env("OMP_BENCH_SOURCE_BUN", "/opt/omp/bin/bun")
+        self._source_dir = _env("OMP_BENCH_SOURCE_DIR", "/opt/pie/src")
+        self._source_bun = _env("OMP_BENCH_SOURCE_BUN", "/opt/pie/bin/bun")
         self._source_arch = _env("OMP_BENCH_SOURCE_ARCH")
         # Resolved during install(); reused by version + run commands.
         self._home = "/root"
@@ -289,7 +289,7 @@ class OmpLocal(BaseInstalledAgent):
     @staticmethod
     @override
     def name() -> str:
-        return "omp"
+        return "pie"
 
     @override
     def version(self) -> str | None:
@@ -368,7 +368,7 @@ class OmpLocal(BaseInstalledAgent):
             else:
                 self._cli = await self._install_local(environment)
 
-        # 3) Auth + model config under $HOME/.omp/agent.
+        # 3) Auth + model config under $HOME/.pie/agent.
         if self._gateway_on:
             # Gateway routing — no provider keys ever enter the container.
             await self._write_models_yaml(environment)
@@ -499,8 +499,8 @@ class OmpLocal(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=(
-                f'mkdir -p "$HOME/.omp/agent"; '
-                f'cp {shlex.quote(staged)} "$HOME/.omp/agent/models.yml"'
+                f'mkdir -p "$HOME/.pie/agent"; '
+                f'cp {shlex.quote(staged)} "$HOME/.pie/agent/models.yml"'
             ),
         )
 
@@ -520,7 +520,7 @@ class OmpLocal(BaseInstalledAgent):
         return "\n".join(lines)
 
     async def _write_config(self, environment: BaseEnvironment) -> None:
-        """Write $HOME/.omp/agent/config.yml: the web_search and find toggles.
+        """Write $HOME/.pie/agent/config.yml: the web_search and find toggles.
 
         web_search can't authenticate through the gateway, so it's off by default.
         find is off by default in omp; it is enabled only when the tool allowlist
@@ -544,8 +544,8 @@ class OmpLocal(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=(
-                f'mkdir -p "$HOME/.omp/agent"; '
-                f'cp {shlex.quote(_CONFIG_DST)} "$HOME/.omp/agent/config.yml"'
+                f'mkdir -p "$HOME/.pie/agent"; '
+                f'cp {shlex.quote(_CONFIG_DST)} "$HOME/.pie/agent/config.yml"'
             ),
         )
 

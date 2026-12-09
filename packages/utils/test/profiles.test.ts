@@ -174,20 +174,22 @@ describe("profile directories", () => {
 });
 
 it.each([
-	["work-2.0_a", "other", "work-2.0_a"],
-	[undefined, "work", "work"],
-	["", "work", undefined],
-	["   ", "work", undefined],
-	["default", "work", undefined],
-	[undefined, undefined, undefined],
-] as const)("resolves OMP_PROFILE=%j before PI_PROFILE=%j", (primary, legacy, expected) => {
-	expect(resolveProfileEnv(primary, legacy)).toBe(expected);
+	["work-2.0_a", "other", "legacy", "work-2.0_a"],
+	[undefined, "work", "legacy", "work"],
+	[undefined, undefined, "work", "work"],
+	["", "work", "legacy", undefined],
+	["   ", "work", "legacy", undefined],
+	["default", "work", "legacy", undefined],
+	[undefined, "", "work", undefined],
+	[undefined, undefined, undefined, undefined],
+] as const)("resolves PIE_PROFILE=%j before OMP_PROFILE=%j before PI_PROFILE=%j", (pie, omp, pi, expected) => {
+	expect(resolveProfileEnv(pie, omp, pi)).toBe(expected);
 });
 
 it.each([
-	["../work", "Invalid OMP profile"],
-	["work/team", "Invalid OMP profile"],
-	["WORK", "Invalid OMP profile"],
+	["../work", "Invalid profile"],
+	["work/team", "Invalid profile"],
+	["WORK", "Invalid profile"],
 	["work.", "cannot end with"],
 	["con", "Windows reserved device name"],
 	["PRN", "Windows reserved device name"],

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The command is now `pie`. `omp` remains an alias, and project config is read from `.pie`, then `.omp`, then `.pi`.
+
 ## [19.4.9] - 2026-12-08
 
 ### Breaking Changes

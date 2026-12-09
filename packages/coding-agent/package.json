@@ -28,6 +28,7 @@
 		"directory": "packages/coding-agent"
 	},
 	"bin": {
+		"pie": "src/cli.ts",
 		"omp": "src/cli.ts"
 	},
 	"files": [

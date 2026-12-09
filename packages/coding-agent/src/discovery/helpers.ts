@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { FileType, glob } from "@oh-my-pi/pi-natives";
 import {
+	CONFIG_DIR_CANDIDATES,
 	CONFIG_DIR_NAME,
 	getAgentDir,
 	getBaseConfigRoot,
@@ -849,8 +850,12 @@ async function readExtensionModuleManifest(
 	const content = await readFile(packageJsonPath);
 	if (!content) return null;
 
-	const pkg = tryParseJson<{ omp?: ExtensionModuleManifest; pi?: ExtensionModuleManifest }>(content);
-	const manifest = pkg?.omp ?? pkg?.pi;
+	const pkg = tryParseJson<{
+		pie?: ExtensionModuleManifest;
+		omp?: ExtensionModuleManifest;
+		pi?: ExtensionModuleManifest;
+	}>(content);
+	const manifest = pkg?.pie ?? pkg?.omp ?? pkg?.pi;
 	if (manifest && typeof manifest === "object") {
 		return manifest;
 	}
@@ -1045,11 +1050,13 @@ export function getProjectDiscoveryCeilings(): ReadonlySet<string> {
 
 /** The current user's config roots are never project anchors. */
 export function isUserConfigRoot(root: string): boolean {
-	const configDir = normalizePathForComparison(path.join(root, SOURCE_PATHS.native.projectDir));
-	return (
-		configDir === normalizePathForComparison(getBaseConfigRoot()) ||
-		configDir === normalizePathForComparison(path.dirname(getPluginsDir()))
-	);
+	const base = normalizePathForComparison(getBaseConfigRoot());
+	const plugins = normalizePathForComparison(path.dirname(getPluginsDir()));
+	for (const name of CONFIG_DIR_CANDIDATES) {
+		const configDir = normalizePathForComparison(path.join(root, name));
+		if (configDir === base || configDir === plugins) return true;
+	}
+	return false;
 }
 
 /**
@@ -1057,13 +1064,20 @@ export function isUserConfigRoot(root: string): boolean {
  * root or without a repo. `configDirName` is the project config dir the caller would load from.
  */
 export async function isForeignUserConfigRoot(root: string, configDirName: string): Promise<boolean> {
-	try {
-		const agentDir = path.join(root, configDirName, "agent");
-		const stat = await fs.promises.stat(agentDir);
-		return stat.isDirectory() && normalizePathForComparison(agentDir) !== normalizePathForComparison(getAgentDir());
-	} catch {
-		return false;
+	const names = (CONFIG_DIR_CANDIDATES as readonly string[]).includes(configDirName)
+		? CONFIG_DIR_CANDIDATES
+		: [configDirName];
+	const activeAgent = normalizePathForComparison(getAgentDir());
+	for (const name of names) {
+		try {
+			const agentDir = path.join(root, name, "agent");
+			const stat = await fs.promises.stat(agentDir);
+			if (stat.isDirectory() && normalizePathForComparison(agentDir) !== activeAgent) return true;
+		} catch {
+			// This candidate is not a user layout; try the next name.
+		}
 	}
+	return false;
 }
 
 /**
@@ -1107,22 +1121,17 @@ async function resolveProjectRegistryPath(cwd: string, ceilings: ReadonlySet<str
 		dir = parent;
 	}
 
-	// Existing .omp/ directories still win, even above the git root, except foreign user roots.
-	const configDirName = SOURCE_PATHS.native.projectDir;
+	// Existing .pie/, then .omp/, then .pi/ directories still win, even above the git root, except foreign user roots.
 	let aboveGitRoot = nearestGitRoot === null;
 	dir = path.resolve(cwd);
 	while (!ceilings.has(normalizePathForComparison(dir))) {
-		try {
-			const stat = await fs.promises.stat(path.join(dir, configDirName));
-			if (
-				stat.isDirectory() &&
-				!isUserConfigRoot(dir) &&
-				(!aboveGitRoot || !(await isForeignUserConfigRoot(dir, configDirName)))
-			) {
-				return projectRegistryIn(await projectConfigDir(dir));
-			}
-		} catch {
-			// not found at this level — continue up
+		const configDirName = await existingProjectConfigName(dir);
+		if (
+			configDirName &&
+			!isUserConfigRoot(dir) &&
+			(!aboveGitRoot || !(await isForeignUserConfigRoot(dir, configDirName)))
+		) {
+			return projectRegistryIn(await projectConfigDir(dir));
 		}
 		const legacy = await legacyProjectConfigDir(dir);
 		if (legacy && !isUserConfigRoot(dir)) return projectRegistryIn(legacy);
@@ -1139,11 +1148,26 @@ function projectRegistryIn(configDir: string): string {
 	return path.join(configDir, "plugins", "installed_plugins.json");
 }
 
-/** `<root>/.omp`, unless only a pre-relocation project config dir holds install state (see {@link legacyProjectConfigDir}). */
+/** First existing project config directory name under `dir` (`.pie`, then `.omp`, then `.pi`). */
+async function existingProjectConfigName(dir: string): Promise<string | undefined> {
+	for (const name of CONFIG_DIR_CANDIDATES) {
+		try {
+			const stat = await fs.promises.stat(path.join(dir, name));
+			if (stat.isDirectory()) return name;
+		} catch {
+			// Absent candidate — try the next name.
+		}
+	}
+	return undefined;
+}
+
+/** `<root>/.pie`, or the first legacy dir that holds install state (see {@link legacyProjectConfigDir}). */
 async function projectConfigDir(root: string): Promise<string> {
-	const current = path.join(root, SOURCE_PATHS.native.projectDir);
-	if (await hasProjectInstallState(current)) return current;
-	return (await legacyProjectConfigDir(root)) ?? current;
+	for (const name of CONFIG_DIR_CANDIDATES) {
+		const dir = path.join(root, name);
+		if (await hasProjectInstallState(dir)) return dir;
+	}
+	return (await legacyProjectConfigDir(root)) ?? path.join(root, CONFIG_DIR_NAME);
 }
 
 /**

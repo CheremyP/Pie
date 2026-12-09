@@ -54,8 +54,8 @@ describe("install modes", () => {
 		const mount = { arch: "arm64", depsDir: "/tmp/deps", nodeModules: ["node_modules"] };
 		expect(buildHarborEnv(cfg, "/tmp/models.yml", null, "test", mount)).toMatchObject({
 			OMP_BENCH_INSTALL: "source",
-			OMP_BENCH_SOURCE_DIR: "/opt/omp/src",
-			OMP_BENCH_SOURCE_BUN: "/opt/omp/bin/bun",
+			OMP_BENCH_SOURCE_DIR: "/opt/pie/src",
+			OMP_BENCH_SOURCE_BUN: "/opt/pie/bin/bun",
 			OMP_BENCH_SOURCE_ARCH: "arm64",
 		});
 	});
@@ -88,6 +88,25 @@ describe("environment backends", () => {
 		[["--environment", "podman"], /--environment must be/],
 	])("rejects %p", (args, error) => {
 		expect(() => parse(...args)).toThrow(error);
+	});
+});
+
+describe("managed agent identity", () => {
+	it("defaults to pie and still reads an omp transcript", () => {
+		expect(parse().agent).toBe("pie");
+		const jobDir = tmpDir();
+		const log = path.join(jobDir, "task__abc", "agent", "omp.txt");
+		fs.mkdirSync(path.dirname(log), { recursive: true });
+		fs.writeFileSync(
+			log,
+			`${JSON.stringify({
+				type: "message_end",
+				message: { role: "assistant", usage: { input: 7, output: 1, cacheRead: 0, cost: { total: 0.1 } } },
+			})}\n`,
+		);
+		const [trial] = readTrials(jobDir);
+		expect(trial).toMatchObject({ status: "running", tokIn: 7 });
+		expect(trial.costUsd).toBeCloseTo(0.1);
 	});
 });
 

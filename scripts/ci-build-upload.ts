@@ -42,14 +42,14 @@ const ATTEMPTS = 3;
 
 /** Release asset name → build-service target. Only these are uploaded. */
 const ASSETS: Readonly<Record<string, { platform: string; arch: string }>> = {
-	"omp-darwin-arm64": { platform: "macos", arch: "arm64" },
-	"omp-darwin-x64": { platform: "macos", arch: "x86_64" },
-	"omp-linux-x64": { platform: "linux", arch: "x86_64" },
-	"omp-linux-arm64": { platform: "linux", arch: "arm64" },
-	"omp-linux-musl-x64": { platform: "linux-musl", arch: "x86_64" },
-	"omp-linux-musl-arm64": { platform: "linux-musl", arch: "arm64" },
-	"omp-windows-x64.exe": { platform: "windows", arch: "x86_64" },
-	"omp-windows-arm64.exe": { platform: "windows", arch: "arm64" },
+	"pie-darwin-arm64": { platform: "macos", arch: "arm64" },
+	"pie-darwin-x64": { platform: "macos", arch: "x86_64" },
+	"pie-linux-x64": { platform: "linux", arch: "x86_64" },
+	"pie-linux-arm64": { platform: "linux", arch: "arm64" },
+	"pie-linux-musl-x64": { platform: "linux-musl", arch: "x86_64" },
+	"pie-linux-musl-arm64": { platform: "linux-musl", arch: "arm64" },
+	"pie-windows-x64.exe": { platform: "windows", arch: "x86_64" },
+	"pie-windows-arm64.exe": { platform: "windows", arch: "arm64" },
 };
 
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/;

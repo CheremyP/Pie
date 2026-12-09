@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The app name, user agent, and config directory are now `pie` and `~/.pie`. An existing `~/.omp` (then `~/.pi`) directory is still used, and `PIE_*` environment variables take precedence over `OMP_*` and `PI_*`.
+
 ## [19.4.9] - 2026-12-08
 
 ### Breaking Changes

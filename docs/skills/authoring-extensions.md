@@ -103,18 +103,18 @@ Extension packages can also bundle sibling capability directories. When a packag
 
 ## package.json manifest
 
-To package an extension as an installable plugin, add an `omp` field to `package.json`:
+To package an extension as an installable plugin, add a `pie` field to `package.json`:
 
 ```json
 {
-	"name": "my-omp-extension",
-	"omp": {
+	"name": "my-pie-extension",
+	"pie": {
 		"extensions": ["./src/main.ts"]
 	}
 }
 ```
 
-The legacy `pi` key is also accepted for backwards compatibility:
+The previous `omp` key and the legacy `pi` key are also accepted:
 
 ```json
 {
@@ -128,7 +128,7 @@ Multiple entry points are supported:
 
 ```json
 {
-	"omp": {
+	"pie": {
 		"extensions": ["./src/safety.ts", "./src/tools.ts"]
 	}
 }

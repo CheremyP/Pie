@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { conversationDumpRelativePath } from "../adapters/edit/dump-path";
 import type { ScopeResult } from "../adapters/scope/result";
-import { aggregate, readJobResult, readTrials } from "./runner";
+import { agentTranscriptPath, aggregate, readJobResult, readTrials } from "./runner";
 import type { BenchmarkKind } from "./store";
 
 /** Describes a benchmark metric so storage and UI do not hard-code benchmark semantics. */
@@ -330,7 +330,7 @@ export function readBenchmarkSnapshot(benchmark: BenchmarkKind, jobDir: string):
 			costUsd: trial.costUsd,
 			durationMs: trial.durationMs,
 			detail: trial.detail,
-			tracePath: path.join(trial.name, "agent", "omp.txt"),
+			tracePath: path.relative(jobDir, agentTranscriptPath(path.join(jobDir, trial.name))),
 		})),
 		total: totals.total,
 		done: totals.done,

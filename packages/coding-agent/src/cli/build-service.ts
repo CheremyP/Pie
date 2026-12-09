@@ -7,7 +7,7 @@
  *
  * Both products are public, so no token is sent. The origin is `PI_BUILD_URL`
  * ({@link DEFAULT_BUILD_URL} when unset); `{target}` comes from {@link resolveBuildHost}.
- * `User-Agent: omp/<version>` feeds the service's update-check statistics.
+ * `User-Agent: pie/<version>` feeds the service's update-check statistics.
  * `from_version=<installed>` makes the answer carry an HDiffPatch patch from that
  * version when the service has it (else it starts making it, `patch_pending`).
  * `404 {"error":"no_build"}` means nothing is published for the target.

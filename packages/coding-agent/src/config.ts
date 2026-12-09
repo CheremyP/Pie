@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONFIG_DIR_NAME, getAgentDir, getProjectDir } from "@oh-my-pi/pi-utils";
+import { CONFIG_DIR_CANDIDATES, getAgentDir, getProjectAgentDir, getProjectDir } from "@oh-my-pi/pi-utils";
 import { expandTilde } from "./tools/path-utils";
 
 export * from "./config/config-file";
@@ -115,9 +115,9 @@ export function getConfigDirs(subpath: string, options: GetConfigDirsOptions = {
 		}
 	}
 
-	// Project-level directory
+	// Project-level directory (`.pie`, or an existing `.omp` / `.pi`)
 	if (project) {
-		const resolvedPath = path.resolve(cwd, CONFIG_DIR_NAME, subpath);
+		const resolvedPath = path.resolve(getProjectAgentDir(cwd), subpath);
 		if (!existingOnly || fs.existsSync(resolvedPath)) {
 			results.push({ path: resolvedPath, level: "project" });
 		}
@@ -162,10 +162,14 @@ export function findConfigFile(subpath: string, options: GetConfigDirsOptions = 
 export function findAllNearestProjectConfigDirs(subpath: string, cwd: string = getProjectDir()): ConfigDirEntry[] {
 	let currentDir = cwd;
 	while (true) {
-		const candidate = path.join(currentDir, CONFIG_DIR_NAME, subpath);
-		try {
-			if (fs.statSync(candidate).isDirectory()) return [{ path: candidate, level: "project" }];
-		} catch {}
+		for (const name of CONFIG_DIR_CANDIDATES) {
+			const candidate = path.join(currentDir, name, subpath);
+			try {
+				if (fs.statSync(candidate).isDirectory()) return [{ path: candidate, level: "project" }];
+			} catch {
+				// This candidate is absent; try the next config directory name.
+			}
+		}
 		const parentDir = path.dirname(currentDir);
 		if (parentDir === currentDir) return [];
 		currentDir = parentDir;
