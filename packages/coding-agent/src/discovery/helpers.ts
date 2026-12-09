@@ -1161,12 +1161,19 @@ async function existingProjectConfigName(dir: string): Promise<string | undefine
 	return undefined;
 }
 
-/** `<root>/.pie`, or the first legacy dir that holds install state (see {@link legacyProjectConfigDir}). */
+/**
+ * The project config directory under `root`. A candidate that already holds a
+ * plugin registry or skill manifest wins, so an empty `.pie` does not hide a
+ * populated `.omp`. Otherwise the first directory that exists (`.pie`, then
+ * `.omp`, then `.pi`) is the project dir. A fresh root gets `.pie`.
+ */
 async function projectConfigDir(root: string): Promise<string> {
 	for (const name of CONFIG_DIR_CANDIDATES) {
 		const dir = path.join(root, name);
 		if (await hasProjectInstallState(dir)) return dir;
 	}
+	const existing = await existingProjectConfigName(root);
+	if (existing) return path.join(root, existing);
 	return (await legacyProjectConfigDir(root)) ?? path.join(root, CONFIG_DIR_NAME);
 }
 

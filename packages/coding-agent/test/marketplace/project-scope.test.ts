@@ -68,7 +68,9 @@ describe("project registry resolution", () => {
 		if (tmp) vi.spyOn(os, "tmpdir").mockReturnValue(at(tmp));
 		mockHome();
 
-		const expected = anchor === null ? null : registryAt(at(anchor));
+		const configName = anchor !== null && fs.existsSync(path.join(at(anchor), ".omp")) ? ".omp" : ".pie";
+		const expected =
+			anchor === null ? null : path.join(at(anchor), configName, "plugins", "installed_plugins.json");
 		expect(await resolveActiveProjectRegistryPath(at(cwd))).toBe(expected);
 		// Canonical: the anchor itself resolves to the same registry as any directory below it.
 		if (anchor !== null) expect(await resolveActiveProjectRegistryPath(at(anchor))).toBe(expected);
@@ -111,7 +113,9 @@ describe("project registry resolution", () => {
 		mockHome();
 		vi.spyOn(piUtils, "getAgentDir").mockReturnValue(at("isolated-agent"));
 
-		expect(await resolveActiveProjectRegistryPath(cwd)).toBe(hasGit ? registryAt(cwd) : null);
+		expect(await resolveActiveProjectRegistryPath(cwd)).toBe(
+			hasGit ? path.join(cwd, ".pie", "plugins", "installed_plugins.json") : null,
+		);
 		expect(await resolveOrDefaultProjectRegistryPath(at("other-user"))).toBeUndefined();
 	});
 
@@ -185,14 +189,16 @@ describe("project registry resolution", () => {
 		expect(await resolveOrDefaultProjectRegistryPath(at("home", "work"))).toBeUndefined();
 	});
 
-	it("defaults a fresh directory's project registry to .omp with a relocated user root", async () => {
+	it("defaults a fresh directory's project registry to .pie with a relocated user root", async () => {
 		mkdirs("fresh");
 		restoreEnvValue("PI_CONFIG_DIR", path.join(".config", "omp"));
 		vi.spyOn(os, "tmpdir").mockReturnValue(tmpDir);
 		mockHome();
 
 		expect(await resolveActiveProjectRegistryPath(at("fresh"))).toBeNull();
-		expect(await resolveOrDefaultProjectRegistryPath(at("fresh"))).toBe(registryAt(at("fresh")));
+		expect(await resolveOrDefaultProjectRegistryPath(at("fresh"))).toBe(
+			path.join(at("fresh"), ".pie", "plugins", "installed_plugins.json"),
+		);
 	});
 
 	it("keeps reading a registry an older build wrote under the relocated config dir until .omp has one", async () => {

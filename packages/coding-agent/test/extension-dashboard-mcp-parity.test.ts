@@ -67,7 +67,7 @@ describe("MCP dashboard state", () => {
 
 	test.each(["primary", "also denylisted", "alternate"])("updates the writable %s source (PR #3829)", async kind => {
 		const name = kind === "alternate" ? "alternate" : "flagged";
-		const sourcePath = kind === "alternate" ? path.join(cwd, ".omp", ".mcp.json") : undefined;
+		const sourcePath = kind === "alternate" ? path.join(path.dirname(projectPath()), ".mcp.json") : undefined;
 		if (sourcePath)
 			await Bun.write(sourcePath, JSON.stringify({ mcpServers: { [name]: { ...server(name), enabled: false } } }));
 		if (kind === "also denylisted") await setServerDisabled(userPath(), name, true);

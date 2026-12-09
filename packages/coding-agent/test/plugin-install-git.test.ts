@@ -222,7 +222,7 @@ describe("PluginManager.install with git sources", () => {
 				]);
 				expect({ exitCode, output: stdout + stderr }).toMatchObject({ exitCode: 0 });
 			};
-			const installed = Bun.file(path.join(home, ".omp/plugins/node_modules/@test/pi-package/package.json"));
+			const installed = Bun.file(path.join(home, ".pie/plugins/node_modules/@test/pi-package/package.json"));
 			try {
 				await omp("install", remote.spec);
 				expect((await installed.json()).version).toBe("1.0.0");

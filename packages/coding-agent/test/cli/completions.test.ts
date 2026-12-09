@@ -234,7 +234,7 @@ it("live zsh completion reflects the registered commands and flags", async () =>
 		"'completions:",
 		"_omp_call models",
 		"_omp_call sessions",
-		"command omp __complete $kind",
+		"command pie __complete $kind",
 	]) {
 		expect(stdout).toContain(fragment);
 	}

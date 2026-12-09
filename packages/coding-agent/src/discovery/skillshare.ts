@@ -2,14 +2,14 @@
  * Skillshare Provider
  *
  * Loads registry skills pinned by `skills.lock.json` from the unpacked store
- * (`~/.omp/skillshare/@scope/name/<version>/`). Project locks are found by
- * walking up from cwd like native `.omp/skills` (closest first); the user lock
+ * (`<config>/skillshare/@scope/name/<version>/`). Project locks are found by
+ * walking up from cwd (closest first; `.pie`, then `.omp`, then `.pi`); the user lock
  * lives in the agent dir. Priority 95 sits just below native (100) so authored
  * skills win name collisions.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir, isEnoent, logger, parseFrontmatter } from "@oh-my-pi/pi-utils";
+import { CONFIG_DIR_CANDIDATES, getAgentDir, isEnoent, logger, parseFrontmatter } from "@oh-my-pi/pi-utils";
 import { registerProvider } from "../capability";
 import { type Skill, type SkillFrontmatter, skillCapability } from "../capability/skill";
 import type { LoadContext, LoadResult } from "../capability/types";
@@ -22,7 +22,7 @@ import {
 	type SkillsLock,
 } from "../skillshare/manifest";
 import { getProjectAncestorDirs } from "./builtin";
-import { createSourceMeta, SOURCE_PATHS } from "./helpers";
+import { createSourceMeta } from "./helpers";
 
 export const SKILLSHARE_PROVIDER_ID = "skillshare";
 const PRIORITY = 95;
@@ -37,9 +37,9 @@ async function loadLockedSkill(
 	// Ids are validated when the lock is parsed.
 	const { scope, name } = parseSkillId(id)!;
 	const storeDir = getSkillStorePath(scope, name, entry.version);
-	// Only a completed unpack of the locked bytes counts; anything else is restored by `omp skill update`.
+	// Only a completed unpack of the locked bytes counts; anything else is restored by `pie skill update`.
 	if ((await readStoredIntegrity(storeDir)) !== entry.integrity) {
-		logger.debug("Skillshare skill missing from store; run `omp skill update` to restore it", {
+		logger.debug("Skillshare skill missing from store; run `pie skill update` to restore it", {
 			id,
 			version: entry.version,
 			storeDir,
@@ -87,14 +87,26 @@ async function loadLock(lockPath: string, level: "user" | "project", warnings: s
 	return skills.filter((skill): skill is Skill => skill !== null);
 }
 
+/** First project lock under `dir`: `.pie`, then `.omp`, then `.pi`. */
+async function projectLockPath(dir: string): Promise<string | undefined> {
+	for (const name of CONFIG_DIR_CANDIDATES) {
+		const lockPath = path.join(dir, name, SKILLS_LOCK_FILE);
+		try {
+			if ((await fs.stat(lockPath)).isFile()) return lockPath;
+		} catch (error) {
+			if (!isEnoent(error)) throw error;
+		}
+	}
+	return undefined;
+}
+
 /** Load every skill pinned by project locks (closest first) and the user lock. */
 export async function loadSkillshareSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	const warnings: string[] = [];
 	const projectLocks: Promise<Skill[]>[] = [];
 	for await (const { dir } of getProjectAncestorDirs(ctx)) {
-		projectLocks.push(
-			loadLock(path.join(dir, SOURCE_PATHS.native.projectDir, SKILLS_LOCK_FILE), "project", warnings),
-		);
+		const lockPath = await projectLockPath(dir);
+		if (lockPath) projectLocks.push(loadLock(lockPath, "project", warnings));
 	}
 	const userLock = loadLock(path.join(getAgentDir(), SKILLS_LOCK_FILE), "user", warnings);
 	const results = await Promise.all([...projectLocks, userLock]);
@@ -104,7 +116,7 @@ export async function loadSkillshareSkills(ctx: LoadContext): Promise<LoadResult
 registerProvider<Skill>(skillCapability.id, {
 	id: SKILLSHARE_PROVIDER_ID,
 	displayName: "Skillshare",
-	description: "Registry skills installed with `omp skill install` (skills.lock.json)",
+	description: "Registry skills installed with `pie skill install` (skills.lock.json)",
 	priority: PRIORITY,
 	load: loadSkillshareSkills,
 });

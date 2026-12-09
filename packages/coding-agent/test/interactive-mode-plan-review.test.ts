@@ -1477,7 +1477,7 @@ describe("InteractiveMode plan review rendering", () => {
 		if (blocked) {
 			expect(warning).toHaveBeenCalledWith(expect.stringContaining("Failed to autosave plan"));
 		} else {
-			const saved = path.join(tempDir.path(), ".omp", "plans", "AUTOSAVE_PLAN.md");
+			const saved = path.join(tempDir.path(), ".pie", "plans", "AUTOSAVE_PLAN.md");
 			expect(await Bun.file(saved).text()).toBe("# Plan\n\nAutosave me.");
 			expect(status).toHaveBeenCalledWith(expect.stringContaining("Saved plan to"));
 		}

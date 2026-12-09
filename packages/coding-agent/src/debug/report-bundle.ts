@@ -9,7 +9,6 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { WorkProfile } from "@oh-my-pi/pi-natives";
 import {
-	APP_NAME,
 	getLogPath,
 	getLogsDir,
 	getReportsDir,
@@ -314,7 +313,7 @@ async function collectSameDayLogs(
 	return { tails: chunks.join("\n\n"), sessionLines: sessionLines.join("\n") };
 }
 
-const LOG_FILE_PATTERN = new RegExp(`^${APP_NAME}\\.(\\d{4}-\\d{2}-\\d{2})\\.\\d+\\.log(?:\\.\\d+)?$`);
+const LOG_FILE_PATTERN = /^(?:pie|omp)\.(\d{4}-\d{2}-\d{2})\.\d+\.log(?:\.\d+)?$/;
 
 export async function createDebugLogSource(): Promise<DebugLogSource> {
 	const logsDir = getLogsDir();

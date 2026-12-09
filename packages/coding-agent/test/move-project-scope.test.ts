@@ -15,6 +15,7 @@ import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-c
 import {
 	getAgentDir,
 	getMCPConfigPath,
+	getProjectAgentDir,
 	getProjectDir,
 	removeSyncWithRetries,
 	setAgentDir,
@@ -26,7 +27,7 @@ import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 const mcpFixture = path.join(import.meta.dir, "fixtures", "readiness-mcp.ts");
 
 async function writeProject(root: string, label: string): Promise<void> {
-	const omp = path.join(root, ".omp");
+	const omp = getProjectAgentDir(root);
 	const result = (value: string) => `({ content: [{ type: "text", text: ${value} }] })`;
 	await Promise.all([
 		Bun.write(

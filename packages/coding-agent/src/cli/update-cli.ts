@@ -969,16 +969,18 @@ function resolveOmpPath(): string | undefined {
 }
 
 /**
- * Parse the version a launcher reports from `omp --version` output
- * (`omp/X.Y.Z`, or a prerelease such as `omp/X.Y.Z-canary.1`).
+ * Parse the version a launcher reports from `--version` output
+ * (`pie/X.Y.Z`, or a prerelease such as `pie/X.Y.Z-canary.1`). An installed
+ * `omp` alias that still prints `omp/X.Y.Z` is accepted too.
  *
  * The prerelease suffix is preserved so a correctly installed canary build
  * verifies as up to date instead of appearing to report a stale `X.Y.Z` and
  * being mistaken for an unreplaced launcher.
  */
+const REPORTED_VERSION = /^(?:pie|omp)\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
+
 export function parseReportedVersion(output: string): string | undefined {
-	if (!output.startsWith(`${APP_NAME}/`)) return undefined;
-	return output.slice(APP_NAME.length + 1).match(/^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/)?.[1];
+	return REPORTED_VERSION.exec(output)?.[1];
 }
 
 async function reportedVersionAtPath(binaryPath: string): Promise<string | undefined> {

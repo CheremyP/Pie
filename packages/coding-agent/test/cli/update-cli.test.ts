@@ -100,7 +100,7 @@ describe("runUpdateCommand version source", () => {
 	it.skipIf(process.platform === "win32")(
 		"updates a standalone binary from the build service without asking npm",
 		async () => {
-			const ompPath = path.join(await isolatePath(), "omp");
+			const ompPath = path.join(await isolatePath(), "pie");
 			await Bun.write(ompPath, "#!/bin/sh\necho omp/1.0.0\n");
 			await fs.chmod(ompPath, 0o755);
 			const next = "#!/bin/sh\necho omp/999.0.0\n";

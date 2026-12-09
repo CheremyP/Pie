@@ -238,10 +238,10 @@ describe("installer", () => {
 		expect(confirmations).toEqual([`${ID}@1.1.0:scripts/run.sh`]);
 		expect(await Bun.file(path.join(project, "..", "user-config", "skills.json")).exists()).toBe(false);
 		expect(await Bun.file(path.join(project, "..", "user-config", "skills.lock.json")).exists()).toBe(false);
-		expect(await readSkillsManifest(path.join(project, ".omp", "skills.json"))).toEqual({
+		expect(await readSkillsManifest(path.join(project, ".pie", "skills.json"))).toEqual({
 			skills: { [ID]: "^1.1.0" },
 		});
-		const lock = await readSkillsLock(path.join(project, ".omp", "skills.lock.json"));
+		const lock = await readSkillsLock(path.join(project, ".pie", "skills.lock.json"));
 		expect(lock.skills[ID]).toEqual({
 			version: "1.1.0",
 			integrity: computeIntegrity(tgz),

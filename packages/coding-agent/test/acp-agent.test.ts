@@ -1000,7 +1000,7 @@ describe("ACP agent", () => {
 		expect(text).toMatch(/Plan approved/);
 		expect(text).not.toContain(harness.cwdA);
 		expect(text).not.toContain("autosaved to");
-		expect(await Bun.file(path.join(harness.cwdA, ".omp", "plans", "WORDS_COUNTER_PLAN.md")).text()).toBe(PLAN_TEXT);
+		expect(await Bun.file(path.join(harness.cwdA, ".pie", "plans", "WORDS_COUNTER_PLAN.md")).text()).toBe(PLAN_TEXT);
 		expect(session.planModeState).toBeUndefined();
 	});
 

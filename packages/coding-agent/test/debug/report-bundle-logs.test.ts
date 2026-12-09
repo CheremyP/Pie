@@ -97,7 +97,7 @@ describe("report bundle logs", () => {
 		const { text } = await bundle({ sessionFile: undefined }).finally(() => logger.setTransports({ file: true }));
 
 		const logsText = await text("logs.txt");
-		expect(logsText).toContain(`omp.${localDay(new Date())}.${process.pid}.log`);
+		expect(logsText).toContain(`pie.${localDay(new Date())}.${process.pid}.log`);
 		expect(logsText).toContain(marker);
 	});
 

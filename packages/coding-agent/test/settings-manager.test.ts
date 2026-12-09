@@ -1590,7 +1590,7 @@ describe("Settings", () => {
 			await settings.reloadFromDisk();
 			expect(cfgSymbolPreset.get(settings)).toBe("unicode");
 			expect(warnSpy).toHaveBeenCalledWith(
-				expect.stringContaining(`Settings: [OMP] Failed to parse ${projectSettingsJson()}`),
+				expect.stringContaining(`Settings: [Pie] Failed to parse ${projectSettingsJson()}`),
 			);
 
 			await settings.reloadFromDisk();

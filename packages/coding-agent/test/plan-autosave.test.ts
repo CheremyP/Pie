@@ -62,7 +62,7 @@ describe("resolvePlanAutosaveDir", () => {
 			[absolute, absolute],
 			["~/my-plans", path.join(os.homedir(), "my-plans")],
 			["docs/plans", path.join(cwd, "docs", "plans")],
-			["   ", path.join(cwd, ".omp", "plans")],
+			["   ", path.join(cwd, ".pie", "plans")],
 		] as const) {
 			expect(resolvePlanAutosaveDir(Settings.isolated({ "plan.autosaveDir": configured }), cwd)).toBe(expected);
 		}
@@ -78,7 +78,7 @@ describe("autosaveApprovedPlan", () => {
 	it.each([false, true])("does not create a file when disabled or empty (enabled: %s)", async enabled => {
 		const cwd = makeCwd();
 		expect(await saver(cwd, enabled)(enabled ? "  \n" : "# Plan\n")).toBeNull();
-		expect(await Bun.file(path.join(cwd, ".omp", "plans", "AUTH_STORAGE_PLAN.md")).exists()).toBe(false);
+		expect(await Bun.file(path.join(cwd, ".pie", "plans", "AUTH_STORAGE_PLAN.md")).exists()).toBe(false);
 	});
 
 	it.each([false, true])("uses unique filenames without overwriting (concurrent: %s)", async concurrent => {
@@ -87,7 +87,7 @@ describe("autosaveApprovedPlan", () => {
 		const first = save("# v1\n");
 		if (!concurrent) await first;
 		const files = await Promise.all([first, save("# v2\n")]);
-		const base = path.join(cwd, ".omp", "plans", "AUTH_STORAGE_PLAN");
+		const base = path.join(cwd, ".pie", "plans", "AUTH_STORAGE_PLAN");
 		expect(new Set(files)).toEqual(new Set([`${base}.md`, `${base}-1.md`]));
 		expect(await Promise.all(files.map(file => Bun.file(file!).text()))).toEqual(["# v1\n", "# v2\n"]);
 	});
@@ -161,7 +161,7 @@ describe("plan-yolo approval autosave", () => {
 			message: expect.stringContaining(blocked ? "Plan autosave failed" : "Plan autosaved to"),
 			source: "plan-yolo",
 		});
-		if (!blocked) expect(await Bun.file(path.join(cwd, ".omp", "plans", "AUTH_PLAN.md")).text()).toBe(plan);
+		if (!blocked) expect(await Bun.file(path.join(cwd, ".pie", "plans", "AUTH_PLAN.md")).text()).toBe(plan);
 	});
 
 	it("leaves an extension-shadowed write out of the plan-yolo tool set (#14030)", async () => {

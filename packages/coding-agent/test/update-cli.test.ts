@@ -749,7 +749,7 @@ describe("update-cli binary replacement", () => {
 	}
 
 	it.each<[string, string | undefined, boolean, RegExp, string]>([
-		["restores the previous binary when verification fails", "old", false, /restored previous omp binary/, "old"],
+		["restores the previous binary when verification fails", "old", false, /restored previous pie binary/, "old"],
 		["keeps the replacement once it reports the expected version", "old", true, /^true$/, "new binary"],
 		// Repairing a launcher a failed manager reinstall deleted must land, not abort on ENOENT.
 		["installs at a vacated launcher path", undefined, true, /^true$/, "new binary"],
@@ -869,9 +869,9 @@ describe("update-cli binary-only release gating", () => {
 describe("update-cli script-shim takeover", () => {
 	const version = "18.0.0";
 	const shims: Record<string, string> = {
-		omp: "#!/bin/sh\nnode omp.js\n",
-		"omp.cmd": "@node omp.js %*\n",
-		"omp.ps1": "node omp.js @args\n",
+		pie: "#!/bin/sh\nnode pie.js\n",
+		"pie.cmd": "@node pie.js %*\n",
+		"pie.ps1": "node pie.js @args\n",
 	};
 
 	/**
@@ -894,14 +894,14 @@ describe("update-cli script-shim takeover", () => {
 		if (lockPs1) {
 			const realRename = nodeFs.promises.rename;
 			spyOn(nodeFs.promises, "rename").mockImplementation(async (from, to) => {
-				if (path.basename(String(from)) === "omp.ps1")
+				if (path.basename(String(from)) === "pie.ps1")
 					throw Object.assign(new Error("EPERM: locked"), { code: "EPERM" });
 				return await realRename(from, to);
 			});
 		}
 		const exe = exeFor(reports);
 		const build = buildAnswer(version, exe);
-		const result = updateCli.updateViaShimTakeover(path.join(dir, "omp.cmd"), build, {
+		const result = updateCli.updateViaShimTakeover(path.join(dir, "pie.cmd"), build, {
 			fetchImpl: serveDownload(build, exe),
 			verifyBinary,
 		});
@@ -911,16 +911,16 @@ describe("update-cli script-shim takeover", () => {
 	// PowerShell resolves .ps1 before .exe, so an immovable omp.ps1 must be rewritten to exec the new binary.
 	it.each([
 		[false, []],
-		[true, ["omp.ps1"]],
-	])("installs omp.exe beside the shims and retires them (ps1 locked: %p)", async (lockPs1, remaining) => {
+		[true, ["pie.ps1"]],
+	])("installs pie.exe beside the shims and retires them (ps1 locked: %p)", async (lockPs1, remaining) => {
 		const { dir, exe, result } = await takeOver(version, lockPs1);
 		await result;
 
-		expect(await Bun.file(path.join(dir, "omp.exe")).text()).toBe(exe);
+		expect(await Bun.file(path.join(dir, "pie.exe")).text()).toBe(exe);
 		for (const name in shims) expect(await Bun.file(path.join(dir, name)).exists()).toBe(remaining.includes(name));
 		expect(await residue(dir)).toEqual([]);
 		for (const forwarder of remaining) {
-			expect(await Bun.file(path.join(dir, forwarder)).text()).toContain('& "$PSScriptRoot\\omp.exe" @args');
+			expect(await Bun.file(path.join(dir, forwarder)).text()).toContain('& "$PSScriptRoot\\pie.exe" @args');
 		}
 	});
 
@@ -928,9 +928,9 @@ describe("update-cli script-shim takeover", () => {
 		const { dir, result } = await takeOver("17.2.12", lockPs1);
 
 		await expect(result).rejects.toThrow(
-			/still reports 17\.2\.12 \(expected 18\.0\.0\); restored previous omp launcher/,
+			/still reports 17\.2\.12 \(expected 18\.0\.0\); restored previous pie launcher/,
 		);
-		expect(await Bun.file(path.join(dir, "omp.exe")).exists()).toBe(false);
+		expect(await Bun.file(path.join(dir, "pie.exe")).exists()).toBe(false);
 		for (const name in shims) expect(await Bun.file(path.join(dir, name)).text()).toBe(shims[name]);
 		expect(await residue(dir)).toEqual([]);
 	});
@@ -968,16 +968,16 @@ describe("update-cli script-shim takeover", () => {
 	// (`omp.exe`); verification must follow it, not a cached path.
 	it.skipIf(process.platform === "win32")("verifyInstalledVersion re-resolves PATH after a move", async () => {
 		const [first, second] = [await makeTempDir(), await makeTempDir()];
-		await Bun.write(path.join(first, "omp"), exeFor("1.0.0"));
-		await Bun.write(path.join(second, "omp"), exeFor("2.0.0"));
-		await Promise.all([fs.chmod(path.join(first, "omp"), 0o755), fs.chmod(path.join(second, "omp"), 0o755)]);
+		await Bun.write(path.join(first, "pie"), exeFor("1.0.0"));
+		await Bun.write(path.join(second, "pie"), exeFor("2.0.0"));
+		await Promise.all([fs.chmod(path.join(first, "pie"), 0o755), fs.chmod(path.join(second, "pie"), 0o755)]);
 		const originalPath = process.env.PATH;
 		process.env.PATH = [first, second, originalPath].join(path.delimiter);
 		try {
 			expect((await updateCli.verifyInstalledVersion("2.0.0")).actual).toBe("1.0.0");
-			await fs.rm(path.join(first, "omp"));
+			await fs.rm(path.join(first, "pie"));
 			const verified = await updateCli.verifyInstalledVersion("2.0.0");
-			expect(verified).toEqual({ ok: true, actual: "2.0.0", path: path.join(second, "omp") });
+			expect(verified).toEqual({ ok: true, actual: "2.0.0", path: path.join(second, "pie") });
 		} finally {
 			process.env.PATH = originalPath;
 		}

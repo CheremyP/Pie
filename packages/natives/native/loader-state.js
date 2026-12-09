@@ -54,8 +54,25 @@ function startupMarker(text) {
 	}
 }
 
+/** First existing directory among `names` under `parent`. */
+function existingChild(parent, names) {
+	for (const name of names) {
+		const dir = path.join(parent, name);
+		try {
+			if (fs.statSync(dir).isDirectory()) return dir;
+		} catch {
+			// Absent candidate — try the next name.
+		}
+	}
+	return undefined;
+}
+
 function getNativesDir() {
-	// Match pi-utils directory overrides without depending on pi-utils.
+	// Match pi-utils `getNativesDir` without depending on pi-utils: an absolute
+	// `PI_NATIVES_DIR`, else `$XDG_CACHE_HOME/pie` (or an existing `omp`) when
+	// that cache root exists, else the existing config root (`.pie`, then
+	// `.omp`, then `.pi`). `$XDG_DATA_HOME/omp` remains the legacy cache for
+	// installs that predate the cache-category path.
 	const override = process.env.PI_NATIVES_DIR?.trim();
 	if (override) {
 		let dir = override;
@@ -63,11 +80,15 @@ function getNativesDir() {
 		else if (dir.startsWith("~/") || dir.startsWith("~\\")) dir = os.homedir() + dir.slice(1);
 		if (path.isAbsolute(dir)) return path.normalize(dir);
 	}
+	const xdgCache = process.env.XDG_CACHE_HOME;
+	const cacheApp = xdgCache ? existingChild(xdgCache, ["pie", "omp"]) : undefined;
+	if (cacheApp) return path.join(cacheApp, "natives");
 	const xdgDataHome = process.env.XDG_DATA_HOME;
 	if (xdgDataHome && fs.existsSync(path.join(xdgDataHome, "omp"))) {
 		return path.join(xdgDataHome, "omp", "natives");
 	}
-	return path.join(os.homedir(), ".omp", "natives");
+	const configRoot = existingChild(os.homedir(), [".pie", ".omp", ".pi"]) ?? path.join(os.homedir(), ".pie");
+	return path.join(configRoot, "natives");
 }
 
 /**

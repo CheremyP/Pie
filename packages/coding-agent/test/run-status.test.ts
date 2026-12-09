@@ -22,7 +22,7 @@ const status = (state: string, msg?: string, kind?: string) =>
 		[
 			`state=${state}`,
 			...(kind ? [`kind=${kind}`] : []),
-			"app=omp",
+			"app=pie",
 			...(msg ? [`msg=${Buffer.from(msg).toString("base64")}`] : []),
 		].join(":"),
 	);
