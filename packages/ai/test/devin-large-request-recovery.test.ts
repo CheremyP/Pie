@@ -46,11 +46,15 @@ async function runTrailerError(context: Context, message = OPAQUE, leadingFrames
 describe("streamDevin large request recovery", () => {
 	// Opaque invalid_argument trailers count as context overflow only when compactable prior history is large;
 	// otherwise they stay transient.
-	it.each<[string, Context, boolean]>([
-		["cumulative large read output", largeReads, true],
-		["a small request", ctx(user("hi")), false],
+	// The overflow flag is the second column so the title's `%p` prints that boolean.
+	// Putting the context there pretty-prints hundreds of kilobytes into the log and
+	// the workspace job is cancelled at its timeout while writing the line.
+	it.each<[string, boolean, Context]>([
+		["cumulative large read output", true, largeReads],
+		["a small request", false, ctx(user("hi"))],
 		[
 			"a large system prompt and tool schema with small history",
+			false,
 			{
 				systemPrompt: ["s".repeat(320 * 1024)],
 				messages: [user("small history")],
@@ -62,16 +66,16 @@ describe("streamDevin large request recovery", () => {
 					},
 				],
 			},
-			false,
 		],
-		["a huge active user message with no prior history", ctx(user("u".repeat(HUGE))), false],
+		["a huge active user message with no prior history", false, ctx(user("u".repeat(HUGE)))],
 		[
 			"huge prior tool history before the active user message",
-			ctx(toolResultMessage("read-prior", "p".repeat(HUGE)), user("small user prompt")),
 			true,
+			ctx(toolResultMessage("read-prior", "p".repeat(HUGE)), user("small user prompt")),
 		],
 		[
 			"a request following a large tool execution",
+			true,
 			ctx(
 				user("small user prompt"),
 				assistantMessage(
@@ -83,19 +87,18 @@ describe("streamDevin large request recovery", () => {
 				),
 				toolResultMessage("call-1", "t".repeat(HUGE), { toolName: "large_tool" }),
 			),
-			true,
 		],
 		[
 			"prior user-role execution history before the active prompt",
-			ctx(user(`execution output: ${"x".repeat(HUGE)}`), user("small active prompt")),
 			true,
+			ctx(user(`execution output: ${"x".repeat(HUGE)}`), user("small active prompt")),
 		],
 		[
 			"a large current prompt split across trailing user/developer messages",
-			ctx(user("u".repeat(HUGE)), user("small notice/companion", "developer")),
 			false,
+			ctx(user("u".repeat(HUGE)), user("small notice/companion", "developer")),
 		],
-	])("opaque trailer on %s: overflow=%p", async (_label, context, overflow) => {
+	])("opaque trailer on %s: overflow=%p", async (_label, overflow, context) => {
 		const result = await runTrailerError(context);
 		expect(AIError.is(result.errorId, AIError.Flag.ContextOverflow)).toBe(overflow);
 		if (!overflow) expect(AIError.is(result.errorId, AIError.Flag.Transient)).toBe(true);
